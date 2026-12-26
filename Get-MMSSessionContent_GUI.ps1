@@ -8,6 +8,25 @@
     selecting, filtering, and downloading Midwest Management Summit (MMS)
     session content from Sched.
 
+    ## What's New in 3.0.0-GUI (2026-12-26)
+
+    - Redesigned the workspace with a burgundy sidebar, rounded controls and cards,
+      muted borders, and visible keyboard focus. Verified sign-in turns emerald green.
+    - Added draggable panel dividers and sortable, resizable columns in both tables.
+    - Added session dates, start/end times, and time-zone labels when supplied by
+      Sched. These are read from the existing schedule request.
+    - Added an Uncheck action that removes matching titles from the selected-session
+      download list without hiding them or changing the bulk-download action.
+    - Made activity logging opt-in. The log starts hidden and does not record until
+      a download folder is explicitly chosen and Show Activity log is selected.
+      The current path is shown when expanded; Change Log copies existing entries
+      to a new filename or location without overwriting files.
+    - Fixed reruns in an open PowerShell session that had older GUI types loaded.
+      No additional GUI packages are required on Windows PowerShell 5.1 or PowerShell 7.
+    - Kept the download-folder buttons visible at minimum window width when the log is hidden.
+    - Isolated failed session saves so one inaccessible path does not stop the
+      rest of the download, and corrected attachment filename and hash-check handling.
+
     ## Startup and Conference Selection
 
     The main window opens without a credential popup or automatic network query.
@@ -54,6 +73,8 @@
     sessions not hidden by the year setting when no conferences are checked.
     Text filtering matches session titles or conference IDs without regard to case.
     Filtering changes the display, not the underlying checked-session selections.
+    Use Uncheck with comma-separated words or phrases to clear matching selections,
+    including matches hidden by the current filter. Matching is case-insensitive.
 
     Download SELECTED Sessions uses all checked session objects, including checked
     sessions currently outside the text filter. Download ALL Sessions of Checked
@@ -67,9 +88,10 @@
 
     ## Logging, Reporting, and Cancellation
 
-    The GUI displays operation status and a timestamped log. Reports use ImportExcel
-    when available and fall back to UTF-8 CSV when Excel export is unavailable or
-    fails. Reports and logs remain under C:\Scripts even if the download folder changes.
+    The status strip is always visible. To start the optional activity log, use
+    Browse to choose a download folder and select Show Activity log. Earlier events
+    are not recorded. Hiding an active log does not stop it. Reports remain under
+    C:\Scripts and use ImportExcel when available, with a UTF-8 CSV fallback.
 
     Cancel stops the current operation, including an in-flight HTTP request, while
     leaving the window available for a new operation. Closing the window hides it
@@ -129,7 +151,7 @@
 
     GUI Enhancements Include:
 
-        - Windows Forms graphical interface
+        - Dark Windows Forms workspace with a dedicated Sched access and discovery sidebar
         - On-demand MMS conference discovery
         - Conference accessibility validation
         - Conference and session filtering
@@ -154,11 +176,11 @@
              - Download all sessions from selected conferences
              - Download selected sessions only
              - Review session metadata before downloading
-        7. Logs are written during operations; download results are exported after a job.
+        7. Enable activity logging separately if desired; download results are exported after a job.
 
     Requirements:
 
-        - Windows
+        - Windows 10 or Windows 11
         - PowerShell 5.1 or PowerShell 7.x
         - Internet connectivity
         - Valid Sched credentials and conference permissions for protected content
@@ -181,7 +203,8 @@
         C:\Scripts\MMSContent
 
     Log File:
-        C:\Scripts\yyyy-MM-dd_HHmm-MMS-Download-Log.txt
+        <SelectedDownloadFolder>\yyyy-MM-dd_HHmm-MMS-Download-Log.txt
+        Created only after the download folder is chosen and Activity log is opened.
 
     Results Export:
         C:\Scripts\yyyy-MM-dd_HHmm-MMS-Download-Results.xlsx
@@ -194,18 +217,18 @@
 
     Result Statuses:
         Downloaded, Updated, Skipped, Failed, Failed (session page),
-        Failed (login), No files
+        Failed (login), Failed (session files), No files
 
     No result report is written when the download job has no result records.
 
 .NOTES
 
     Script Name:           Get-MMSSessionContent_GUI.ps1
-    Version:               2.1.2-GUI
+    Version:               3.0.0-GUI
     Author:                Keith Nail
     Website:               https://www.my02dcents.com
     Created:               2026-10-23
-    Documentation Updated: 2026-11-02
+    Documentation Updated: 2026-12-26
 
     Based On:
         Get-MMSSessionContent.ps1 Version 1.7.4
@@ -229,6 +252,7 @@
         - Authentication and Conference Query Functions: sign-in, schedules, discovery.
         - Download Functions: per-file handling, session metadata, download jobs.
         - Export Functions: timestamped Excel reports with automatic CSV fallback.
+        - GUI Theme: native Windows Forms controls, rounded surfaces, and table sorting.
         - GUI State Functions: selection synchronization, filtering, busy-state controls.
         - Build GUI: credentials, conference/session lists, downloads, status, log.
         - Event Handlers: user actions, visibility changes, cancellation, startup display.
@@ -248,6 +272,10 @@
 
     Date          Version       Author          Notes
     ----------    -----------   -------------   -----------------------------------
+    2026-12-26    3.0.0-GUI     Keith Nail      New workspace, session timing and exclusion,
+                                                resizable tables and panels, opt-in logging,
+                                                and GUI compatibility fixes. See What's New.
+
     2026-10-23    2.1.1-GUI     Keith Nail      Initial GUI release based on
                                                 Get-MMSSessionContent.ps1 v1.7.4
 
@@ -387,9 +415,9 @@ $ProgressPreference = 'SilentlyContinue'
 ### Purpose
 Initialize output defaults and the script-scoped data shared by functions and GUI handlers.
 ### Output Locations
-- `OutputRoot`: `C:\Scripts`, created if missing; receives logs and download-result reports.
+- `OutputRoot`: `C:\Scripts`, created if missing; receives download-result reports.
 - `DefaultDownloadLocation`: `C:\Scripts\MMSContent`; may be overridden in the GUI.
-- `RunStamp` and `LogFile`: one timestamped log filename for this application run.
+- `RunStamp` prefixes log filenames; `LogFile` tracks the current activity log.
 ### Data and Operation State
 - `Sessions` stores per-conference HTTP sessions; `EventCache` stores parsed schedule entries.
 - `SessionList` stores loaded session objects and their download checkbox states.
@@ -401,7 +429,8 @@ All state is in memory for this run; previously exported reports are not importe
 $Script:OutputRoot = 'C:\Scripts'
 $Script:DefaultDownloadLocation = Join-Path -Path $Script:OutputRoot -ChildPath 'MMSContent'
 $Script:RunStamp = Get-Date -Format 'yyyy-MM-dd_HHmm'
-$Script:LogFile = Join-Path -Path $Script:OutputRoot -ChildPath ($Script:RunStamp + '-MMS-Download-Log.txt')
+$Script:LogFile = ''
+$Script:DownloadFolderChosen = $false
 
 if (-not (Test-Path -Path $Script:OutputRoot)) {
     New-Item -ItemType Directory -Force -Path $Script:OutputRoot | Out-Null
@@ -542,8 +571,8 @@ Keep disk logging, the GUI activity log, the status label, and result records co
 - `Add-DownloadResult`: append Timestamp/Conference/Session/File/Status/Path fields
     for a file outcome or a session-level failure/no-files outcome.
 ### UI and Failure Behavior
-Logging and status updates process pending UI events. Disk log-write failures are swallowed
-so an unavailable log destination does not itself abort the requested operation. Result
+Logging and status updates process pending UI events. Disk log-write failures show a warning
+without aborting the requested operation. Result
 records are exported later by the download job, not by these helpers.
 #>
 # Append a leveled timestamped message to disk and the GUI, then process pending UI events.
@@ -554,13 +583,41 @@ function Write-Log {
     )
 
     if ((Test-CancellationRequested) -and $Level -eq 'ERROR') { return }
+    if (-not $Script:LogFile) {
+        if ($Level -in @('WARN', 'ERROR')) { Write-Warning $Message }
+        Update-UiEvents
+        return
+    }
     $Line = '[{0}] [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd_HHmmss'), $Level, $Message
-    try { Add-Content -Path $Script:LogFile -Value $Line -ErrorAction Stop } catch { }
+    try { Add-Content -LiteralPath $Script:LogFile -Value $Line -ErrorAction Stop }
+    catch {
+        $LogWarning = 'Could not write to the activity log at "{0}": {1}' -f $Script:LogFile, $_.Exception.Message
+        Write-Warning $LogWarning
+        if ($Script:TxtLog -and -not $Script:TxtLog.IsDisposed) {
+            $Script:TxtLog.AppendText($LogWarning + $Script:NewLine)
+        }
+    }
 
     if ($Script:TxtLog -and -not $Script:TxtLog.IsDisposed) {
         $Script:TxtLog.AppendText($Line + $Script:NewLine)
     }
     Update-UiEvents
+}
+
+function Set-ActivityLogPath {
+    param([string]$Path)
+
+    $Folder = [System.IO.Path]::GetDirectoryName($Path)
+    $Name = [System.IO.Path]::GetFileName($Path)
+    $Prefix = $Script:RunStamp + '-'
+    if (-not $Name.StartsWith($Prefix, [System.StringComparison]::Ordinal)) { $Name = $Prefix + $Name }
+    $NewPath = Join-Path -Path $Folder -ChildPath $Name
+    if ([string]::Equals($NewPath, $Script:LogFile, [System.StringComparison]::OrdinalIgnoreCase)) { return }
+
+    [System.IO.File]::Copy($Script:LogFile, $NewPath, $false)
+    $Script:LogFile = $NewPath
+    $Script:TxtLogPath.Text = $NewPath
+    Write-Log -Message ('Activity log changed to: ' + $NewPath)
 }
 
 # Update the single current-status label when available; this does not append to the log.
@@ -619,6 +676,8 @@ after a 20-second wait; cancellation prevents that retry. Discovery probes use 1
 to readable metadata text before stripping remaining tags. `Get-EventLinkPairs` combines
 parsed anchors with raw HTML/title fallbacks and deduplicates session URLs. These parsers
 target Sched markup and are not general-purpose HTML parsers.
+`Get-SchedTimingByUrl` reads session dates and time ranges from the schedule HTML without
+making additional requests or converting them to the computer's time zone.
 ### Credentials
 `Get-CurrentCredential` returns null for incomplete GUI credentials or constructs a
 PSCredential from the current fields. Construction alone does not authenticate to Sched.
@@ -852,6 +911,61 @@ function Get-EventLinkPairs {
     return $UniquePairs
 }
 
+function Get-SchedTimingByUrl {
+    param([string]$Html)
+
+    $TimingByUrl = @{}
+    $Culture = [System.Globalization.CultureInfo]::InvariantCulture
+    $Styles = [System.Globalization.DateTimeStyles]::None
+    $DateFormats = [string[]]@('MMMM d, yyyy', 'MMM d, yyyy')
+    $TimeFormats = [string[]]@('h:mmtt', 'h:mm:sstt', 'H:mm', 'H:mm:ss')
+    $Clock = '\d{1,2}:\d{2}(?::\d{2})?(?:\s*[ap]m)?'
+    $RangePattern = '(?i)^(?<Start>' + $Clock + ')(?:\s*[-\u2013\u2014]\s*(?<End>' + $Clock + '))?$'
+
+    # A missing timing block must not inherit the next session's time.
+    $Sections = [regex]::Split($Html, '(?i)<div\b[^>]*\sclass\s*=\s*["''][^"'']*\bsched-container-inner\b[^"'']*["''][^>]*>')
+    for ($Index = 1; $Index -lt $Sections.Count; $Index++) {
+        $Section = $Sections[$Index]
+        $Link = [regex]::Match($Section, '(?i)<a\b[^>]*\shref\s*=\s*["''](?<Url>event/[^"''#?]+)["''][^>]*>')
+        if (-not $Link.Success) { continue }
+
+        $Details = $Section.Substring($Link.Index + $Link.Length)
+        $Timing = [regex]::Match($Details, '(?is)<div\b[^>]*\sclass\s*=\s*["''][^"'']*\blist-single__date\b[^"'']*["''][^>]*>(?<Text>.*?)</div\s*>')
+        if (-not $Timing.Success) {
+            $Timing = [regex]::Match($Details, '(?is)<div\b[^>]*\sclass\s*=\s*["''][^"'']*\bsched-event-details-timeandplace\b[^"'']*["''][^>]*>(?<Text>.*?)(?:<br\b[^>]*>|</div\s*>)')
+        }
+        if (-not $Timing.Success) { continue }
+
+        $TimingHtml = $Timing.Groups['Text'].Value
+        $ZoneMatch = [regex]::Match($TimingHtml, '(?is)<span\b[^>]*\sclass\s*=\s*["''][^"'']*\btz\b[^"'']*["''][^>]*>(?<Zone>.*?)</span\s*>')
+        $Zone = [System.Net.WebUtility]::HtmlDecode(($ZoneMatch.Groups['Zone'].Value -replace '<[^>]+>', '')).Trim()
+        if ($ZoneMatch.Success) { $TimingHtml = $TimingHtml.Remove($ZoneMatch.Index, $ZoneMatch.Length) }
+        $Text = ([System.Net.WebUtility]::HtmlDecode(($TimingHtml -replace '<[^>]+>', ' ')) -replace '\s+', ' ').Trim()
+        $Parts = [regex]::Match($Text, '^(?:[A-Za-z]+,?\s+)?(?<Date>[A-Za-z]+\s+\d{1,2},\s+\d{4})(?:\s+(?<Range>.*))?$')
+        $Date = [datetime]::MinValue
+        if (-not $Parts.Success -or -not [datetime]::TryParseExact($Parts.Groups['Date'].Value, $DateFormats, $Culture, $Styles, [ref]$Date)) { continue }
+
+        $Time = ''
+        $Times = [regex]::Match($Parts.Groups['Range'].Value, $RangePattern)
+        $Start = [datetime]::MinValue
+        $End = [datetime]::MinValue
+        if ($Times.Success -and [datetime]::TryParseExact(($Times.Groups['Start'].Value -replace '\s+', ''), $TimeFormats, $Culture, $Styles, [ref]$Start)) {
+            $Time = $Start.ToString('HH:mm:ss', $Culture)
+            if ([datetime]::TryParseExact(($Times.Groups['End'].Value -replace '\s+', ''), $TimeFormats, $Culture, $Styles, [ref]$End)) {
+                $Time += ' - ' + $End.ToString('HH:mm:ss', $Culture)
+            }
+            if ($Zone) { $Time += ' ' + $Zone }
+        }
+
+        $Url = $Link.Groups['Url'].Value
+        if (-not $TimingByUrl.ContainsKey($Url) -or (-not $TimingByUrl[$Url].Time -and $Time)) {
+            $TimingByUrl[$Url] = @{ Date = $Date.ToString('yyyy-MM-dd', $Culture); Time = $Time }
+        }
+    }
+
+    return $TimingByUrl
+}
+
 # Read the main-window fields into a PSCredential without performing a sign-in request.
 function Get-CurrentCredential {
     if ((Test-IsBlank $Script:TxtUser.Text) -or [System.String]::IsNullOrEmpty($Script:TxtPass.Text)) { return $null }
@@ -1051,6 +1165,7 @@ function Get-ConferenceEvents {
 
     $EventList = New-Object -TypeName System.Collections.Generic.List[object]
     $Pairs = Get-EventLinkPairs -SchedulePage $Sched
+    $TimingByUrl = Get-SchedTimingByUrl -Html $Sched.Content
 
     foreach ($Pair in $Pairs) {
         $EventTitle = [string]$Pair.Title
@@ -1066,10 +1181,13 @@ function Get-ConferenceEvents {
         if ($EventTitle -match '^Fishing with' -or $EventTitle -match '^Career Connections' -or
             $EventTitle -match '^Great Big Game Show' -or $EventTitle -match 'Escape Game') { continue }
 
+        $Timing = $TimingByUrl[$EventUrl]
         $EventList.Add([PSCustomObject]@{
                 ConfId  = $ConfId
                 Title   = $EventTitle
                 Url     = $EventUrl
+                Date    = [string]$Timing.Date
+                Time    = [string]$Timing.Time
                 Checked = $false
             })
     }
@@ -1116,6 +1234,10 @@ function Test-ConferenceAccess {
             $Conf.Access = 'No sessions found'
         }
         Write-Log -Message ('{0}: {1} - {2} session(s)' -f $Conf.Id, $Conf.Access, $Events.Count)
+        $MissingTiming = @($Events | Where-Object { -not $_.Date -or -not $_.Time }).Count
+        if ($MissingTiming -gt 0) {
+            Write-Log -Level 'WARN' -Message ('{0}: no recognized date or start time for {1} of {2} session(s).' -f $Conf.Id, $MissingTiming, $Events.Count)
+        }
     }
     catch {
         $Err = $_
@@ -1306,7 +1428,7 @@ function Confirm-ConferenceSession {
 Download Sched-hosted attachments and optional session metadata, then summarize the job.
 ### File and Folder Handling
 `Save-SessionFile` returns Downloaded, Updated, Skipped, or Failed. Existing files are
-skipped by default. Optional hash comparison downloads to `.new`, replaces differing
+skipped by default. Optional hash comparison downloads to a temporary file, replaces differing
 content, and removes matching/failed temporary copies. Failed new downloads are removed.
 `Save-ConferenceSession` builds `<DownloadLocation>\mms<Id>\<SanitizedSessionTitle>`,
 retrieves the event page, optionally writes Session Info.txt, and deduplicates hosted links.
@@ -1357,13 +1479,13 @@ function Save-SessionFile {
     if ($ReDownloadIfHashIsDifferent) {
         Write-Log -Message ('DOWNLOADING: ' + $FileLabel + ' (hash check)')
         $OldHash = (Get-FileHash -LiteralPath $OutputFilePath).Hash
-        $TempPath = $OutputFilePath + '.new'
+        $TempPath = Join-Path -Path ([System.IO.Path]::GetDirectoryName($OutputFilePath)) -ChildPath ([System.IO.Path]::GetRandomFileName())
         try {
             Invoke-SchedRequest -Uri $DownloadUrl -WebSession $WebSession -OutFile $TempPath | Out-Null
             Unblock-File -LiteralPath $TempPath -ErrorAction SilentlyContinue
             $NewHash = (Get-FileHash -LiteralPath $TempPath).Hash
             if ($NewHash -ne $OldHash) {
-                Move-Item -LiteralPath $TempPath -Destination $OutputFilePath -Force
+                Move-Item -LiteralPath $TempPath -Destination $OutputFilePath -Force -ErrorAction Stop
                 return 'Updated'
             }
             Write-Log -Message ('SKIPPING: ' + $FileLabel)
@@ -1395,7 +1517,7 @@ function Save-ConferenceSession {
     if (Test-CancellationRequested) { return }
     $WebSess = $Script:Sessions[$ConfId]
     $SchedBaseURL = 'https://mms' + $ConfId + '.sched.com'
-    $SessionDownloadPath = $DownloadLocation + '\mms' + $ConfId
+    $SessionDownloadPath = Join-Path -Path $DownloadLocation -ChildPath ('mms' + $ConfId)
 
     $EventTitle = [string]$EventItem.Title
     $EventUrl = [string]$EventItem.Url
@@ -1444,8 +1566,8 @@ function Save-ConferenceSession {
             $SessionInfoText += (Invoke-BasicHTMLParser -Html $RolesMatches[0].Groups['roles'].Value -SchedBaseURL $SchedBaseURL) + "`r`n`r`n"
         }
 
-        if ((Test-Path -LiteralPath $DownloadPath) -eq $false) { New-Item -ItemType Directory -Force -Path $DownloadPath | Out-Null }
-        Out-File -LiteralPath ($DownloadPath + '\Session Info.txt') -InputObject $SessionInfoText -Force -Encoding UTF8
+        [void][System.IO.Directory]::CreateDirectory($DownloadPath)
+        Out-File -LiteralPath ($DownloadPath + '\Session Info.txt') -InputObject $SessionInfoText -Force -Encoding UTF8 -ErrorAction Stop
     }
 
     # Collect hosted-file links from parsed anchors, deduplicating by their href values.
@@ -1493,24 +1615,29 @@ function Save-ConferenceSession {
             $DownloadUrl = $SchedBaseURL + '/' + $DownloadUrl
         }
 
-        $FileName = Split-Path -Path $DownloadUrl -Leaf
+        $FileName = [System.IO.Path]::GetFileName(([uri]$DownloadUrl).AbsolutePath)
         # Decode URL-encoded filename text, such as %20 for a space.
-        $FileName = [System.Web.HttpUtility]::UrlDecode($FileName)
+        $FileName = [System.Uri]::UnescapeDataString($FileName)
         # Keep the inherited filename-safe character set before constructing the output path.
-        $FileName = $FileName -replace '[^A-Za-z0-9\.\-_ ]', ''
+        $FileName = ($FileName -replace '[^A-Za-z0-9\.\-_+ ]', '').Trim().TrimEnd('.')
+        if (-not $FileName) { throw 'A hosted attachment did not have a usable Windows filename.' }
 
         $OutputFilePath = $DownloadPath + '\' + $FileName
 
         # Shorten paths at or above 255 characters while preserving the file extension.
         $OutputFilePathLen = $OutputFilePath.Length
         if ($OutputFilePathLen -ge 255) {
-            $FileExt = [System.IO.Path]::GetExtension($OutputFilePath)
-            $NewFileName = $OutputFilePath.Substring(0, ($OutputFilePathLen - $FileExt.Length))
-            $NewFileName = $NewFileName.Substring(0, (255 - $FileExt.Length)).Trim()
-            $OutputFilePath = $NewFileName + $FileExt
+            $FileExt = [System.IO.Path]::GetExtension($FileName)
+            $StemLength = 254 - $DownloadPath.Length - $FileExt.Length
+            if ($StemLength -lt 1) { throw ('The download folder path is too long: ' + $DownloadPath) }
+            $Stem = [System.IO.Path]::GetFileNameWithoutExtension($FileName)
+            $Stem = $Stem.Substring(0, [Math]::Min($Stem.Length, $StemLength)).TrimEnd(' ', '.')
+            if (-not $Stem) { throw ('The shortened attachment name is empty in: ' + $DownloadPath) }
+            $FileName = $Stem + $FileExt
+            $OutputFilePath = $DownloadPath + '\' + $FileName
         }
 
-        if ((Test-Path -LiteralPath $DownloadPath) -eq $false) { New-Item -ItemType Directory -Force -Path $DownloadPath | Out-Null }
+        [void][System.IO.Directory]::CreateDirectory($DownloadPath)
 
         $FileStatus = Save-SessionFile -DownloadUrl $DownloadUrl -OutputFilePath $OutputFilePath -WebSession $WebSess -ReDownloadIfHashIsDifferent $ReDownloadIfHashIsDifferent
         if (Test-CancellationRequested) { return }
@@ -1529,7 +1656,7 @@ function Start-SessionDownload {
         return
     }
 
-    $DownloadLocation = $Script:TxtLocation.Text.Trim().TrimEnd('\')
+    $DownloadLocation = $Script:TxtLocation.Text.Trim()
     if (Test-IsBlank $DownloadLocation) { $DownloadLocation = $Script:DefaultDownloadLocation }
     $ExcludeDetails = [bool]$Script:ChkExclude.Checked
     $ReDownload = [bool]$Script:ChkRehash.Checked
@@ -1575,7 +1702,14 @@ function Start-SessionDownload {
                 continue
             }
 
-            Save-ConferenceSession -ConfId $Target.ConfId -EventItem $Target -DownloadLocation $DownloadLocation -ExcludeSessionDetails $ExcludeDetails -ReDownloadIfHashIsDifferent $ReDownload
+            try {
+                Save-ConferenceSession -ConfId $Target.ConfId -EventItem $Target -DownloadLocation $DownloadLocation -ExcludeSessionDetails $ExcludeDetails -ReDownloadIfHashIsDifferent $ReDownload
+            }
+            catch {
+                if (Test-CancellationRequested) { break }
+                Add-DownloadResult -ConfId $Target.ConfId -SessionTitle $Target.Title -FileName '' -Status 'Failed (session files)' -Path ''
+                Write-Log -Level 'ERROR' -Message ('Failed to save session "{0}": {1}' -f $Target.Title, $_.Exception.Message)
+            }
             if (Test-CancellationRequested) { break }
             $Script:PbMain.Value = $Index + 1
             Update-UiEvents
@@ -1583,6 +1717,7 @@ function Start-SessionDownload {
     }
     catch {
         $Err = $_
+        $PreflightStatus = 'Download stopped unexpectedly: ' + $Err.Exception.Message
         Write-Log -Message ('Unexpected error: ' + $Err.Exception.Message) -Level 'ERROR'
     }
     finally {
@@ -1671,6 +1806,459 @@ function Export-DownloadResults {
 # ==================================================
 
 # ==================================================
+# MARK: GUI Theme
+# ==================================================
+$Script:GuiTheme = @{
+    Canvas      = [System.Drawing.ColorTranslator]::FromHtml('#160E12')
+    Rail        = [System.Drawing.ColorTranslator]::FromHtml('#310F18')
+    Card        = [System.Drawing.ColorTranslator]::FromHtml('#28161C')
+    Well        = [System.Drawing.ColorTranslator]::FromHtml('#180F13')
+    Border      = [System.Drawing.ColorTranslator]::FromHtml('#60313C')
+    Text        = [System.Drawing.ColorTranslator]::FromHtml('#FFF4F6')
+    Muted       = [System.Drawing.ColorTranslator]::FromHtml('#D2B8C0')
+    Accent      = [System.Drawing.ColorTranslator]::FromHtml('#FF686C')
+    Button      = [System.Drawing.ColorTranslator]::FromHtml('#3B2029')
+    Hover       = [System.Drawing.ColorTranslator]::FromHtml('#502632')
+    Primary     = [System.Drawing.ColorTranslator]::FromHtml('#C32138')
+    PrimaryOver = [System.Drawing.ColorTranslator]::FromHtml('#B21D33')
+    SignedIn    = [System.Drawing.ColorTranslator]::FromHtml('#50C878')
+    SignedOver  = [System.Drawing.ColorTranslator]::FromHtml('#43B86C')
+    SignedDown  = [System.Drawing.ColorTranslator]::FromHtml('#39A862')
+    SignedText  = [System.Drawing.ColorTranslator]::FromHtml('#0C2618')
+}
+$HighContrast = [System.Windows.Forms.SystemInformation]::HighContrast
+if ($HighContrast) {
+    foreach ($Key in @('Canvas', 'Rail', 'Card', 'Well', 'Button', 'Hover')) {
+        $Script:GuiTheme[$Key] = [System.Drawing.SystemColors]::Window
+    }
+    foreach ($Key in @('Text', 'Muted', 'Border', 'Accent')) {
+        $Script:GuiTheme[$Key] = [System.Drawing.SystemColors]::WindowText
+    }
+    $Script:GuiTheme.Primary = [System.Drawing.SystemColors]::Highlight
+}
+
+# Add-Type cannot replace an older control class in an open PowerShell session.
+if (-not ('MmsWorkspaceV2.MmsWorkspaceFrame' -as [type])) {
+    $ThemeReferences = @(
+        [System.Windows.Forms.Control].Assembly.Location
+        [System.Windows.Forms.Padding].Assembly.Location
+        [System.ComponentModel.Component].Assembly.Location
+        [System.ComponentModel.CancelEventArgs].Assembly.Location
+        [System.Drawing.Color].Assembly.Location
+        [System.Drawing.Graphics].Assembly.Location
+    ) | Select-Object -Unique
+    Add-Type -ErrorAction Stop -ReferencedAssemblies $ThemeReferences -TypeDefinition @'
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+namespace MmsWorkspaceV2
+{
+internal static class MmsRoundedSurface
+{
+    public static void Paint(Graphics Graphics, Rectangle Bounds, int Diameter, Color Background, Color FillColor, Color BorderColor)
+    {
+        Graphics.Clear(Background);
+        int Width = Bounds.Width - 1;
+        int Height = Bounds.Height - 1;
+        Diameter = System.Math.Min(Diameter, System.Math.Min(Width, Height));
+        if (Diameter < 2)
+            return;
+
+        GraphicsState State = Graphics.Save();
+        try
+        {
+            Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            using (GraphicsPath Shape = new GraphicsPath())
+            using (SolidBrush Fill = new SolidBrush(FillColor))
+            using (Pen Outline = new Pen(BorderColor))
+            {
+                Shape.AddArc(0, 0, Diameter, Diameter, 180, 90);
+                Shape.AddArc(Width - Diameter, 0, Diameter, Diameter, 270, 90);
+                Shape.AddArc(Width - Diameter, Height - Diameter, Diameter, Diameter, 0, 90);
+                Shape.AddArc(0, Height - Diameter, Diameter, Diameter, 90, 90);
+                Shape.CloseFigure();
+                Graphics.FillPath(Fill, Shape);
+                Graphics.DrawPath(Outline, Shape);
+            }
+        }
+        finally { Graphics.Restore(State); }
+    }
+}
+
+public sealed class MmsWorkspaceCard : Panel
+{
+    public Color BorderColor { get; set; }
+
+    public MmsWorkspaceCard()
+    {
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs Args)
+    {
+        if (Parent == null)
+            base.OnPaintBackground(Args);
+        else
+            MmsRoundedSurface.Paint(Args.Graphics, ClientRectangle, 20, Parent.BackColor, BackColor, BorderColor);
+    }
+}
+
+// Keep native editing, masking, selection, scrolling, and accessibility inside the painted frame.
+public sealed class MmsWorkspaceFrame : Panel
+{
+    public Color BorderColor { get; set; }
+    public Color FocusColor { get; set; }
+
+    public MmsWorkspaceFrame()
+    {
+        SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
+    }
+
+    protected override void OnLayout(LayoutEventArgs Args)
+    {
+        base.OnLayout(Args);
+        if (Controls.Count == 0)
+            return;
+        Control Input = Controls[0];
+        bool SingleLine = Input is TextBox && !((TextBox)Input).Multiline;
+        int Height = SingleLine ? Input.Height : System.Math.Max(0, ClientSize.Height - Padding.Vertical);
+        int Y = SingleLine ? System.Math.Max(0, (ClientSize.Height - Height) / 2) : Padding.Top;
+        Input.SetBounds(Padding.Left, Y, System.Math.Max(0, ClientSize.Width - Padding.Horizontal), Height);
+    }
+
+    protected override void OnEnter(System.EventArgs Args) { base.OnEnter(Args); Invalidate(); }
+    protected override void OnLeave(System.EventArgs Args) { base.OnLeave(Args); Invalidate(); }
+
+    protected override void OnPaintBackground(PaintEventArgs Args)
+    {
+        if (Parent == null)
+            base.OnPaintBackground(Args);
+        else
+        {
+            Color Outline = ContainsFocus ? FocusColor : BorderColor;
+            MmsRoundedSurface.Paint(Args.Graphics, ClientRectangle, 12, Parent.BackColor, BackColor, Outline);
+        }
+    }
+}
+
+// Theme the headers while keeping the native row selection, checkboxes, and keyboard navigation.
+public sealed class MmsWorkspaceList : ListView
+{
+    private bool FitPending;
+    private int FittedWidth;
+    private bool FittingColumns;
+    private bool ColumnsResized;
+    private int SortColumn = -1;
+    private bool SortDescending;
+
+    public Color HeaderBackColor { get; set; }
+    public Color HeaderBorderColor { get; set; }
+    public bool BalanceConferenceColumns { get; set; }
+
+    public MmsWorkspaceList()
+    {
+        DoubleBuffered = true;
+    }
+
+    protected override void OnColumnClick(ColumnClickEventArgs Args)
+    {
+        SortDescending = SortColumn == Args.Column && !SortDescending;
+        SortColumn = Args.Column;
+        ListViewItemSorter = new ColumnSorter(SortColumn, SortDescending,
+            BalanceConferenceColumns && SortColumn == 3, !BalanceConferenceColumns && SortColumn >= 2);
+        Invalidate(true);
+        base.OnColumnClick(Args);
+    }
+
+    protected override void OnColumnWidthChanging(ColumnWidthChangingEventArgs Args)
+    {
+        base.OnColumnWidthChanging(Args);
+        if (!FittingColumns && !Args.Cancel)
+            ColumnsResized = true;
+    }
+
+    protected override void OnHandleCreated(System.EventArgs Args)
+    {
+        base.OnHandleCreated(Args);
+        QueueColumnFit();
+    }
+
+    protected override void OnClientSizeChanged(System.EventArgs Args)
+    {
+        base.OnClientSizeChanged(Args);
+        QueueColumnFit();
+    }
+
+    // Wait for the native list to finish laying out its scrollbars before measuring the viewport.
+    public void QueueColumnFit()
+    {
+        if (FitPending || ColumnsResized || !IsHandleCreated || Disposing || IsDisposed)
+            return;
+        FitPending = true;
+        BeginInvoke(new MethodInvoker(FitColumns));
+    }
+
+    private void FitColumns()
+    {
+        FitPending = false;
+        if (ColumnsResized || !IsHandleCreated || Disposing || IsDisposed || Columns.Count < 2)
+            return;
+
+        int Width = ClientSize.Width - 1;
+        if (Width == FittedWidth)
+            return;
+        FittedWidth = Width;
+
+        FittingColumns = true;
+        try
+        {
+            if (BalanceConferenceColumns)
+            {
+                int CountWidth = Font.Height * 4;
+                int VariableWidth = Width - Columns[1].Width - CountWidth;
+                if (VariableWidth <= 100)
+                    return;
+                int NameWidth = (int)(VariableWidth * 0.57);
+                SetColumnWidth(0, NameWidth);
+                SetColumnWidth(2, VariableWidth - NameWidth);
+                SetColumnWidth(3, CountWidth);
+            }
+            else if (Columns.Count == 4)
+            {
+                int RemainingWidth = Width - Columns[0].Width - Columns[2].Width;
+                if (RemainingWidth <= 1)
+                    return;
+                int TimeWidth = System.Math.Min(RemainingWidth / 2, Font.Height * 10);
+                SetColumnWidth(1, RemainingWidth - TimeWidth);
+                SetColumnWidth(3, TimeWidth);
+            }
+        }
+        finally
+        {
+            FittingColumns = false;
+        }
+    }
+
+    private void SetColumnWidth(int Index, int Width)
+    {
+        if (Columns[Index].Width != Width)
+            Columns[Index].Width = Width;
+    }
+
+    protected override void OnDrawColumnHeader(DrawListViewColumnHeaderEventArgs Args)
+    {
+        Rectangle Bounds = Args.Bounds;
+        using (SolidBrush Fill = new SolidBrush(HeaderBackColor))
+        using (Pen Outline = new Pen(HeaderBorderColor))
+        {
+            Args.Graphics.FillRectangle(Fill, Bounds);
+            Args.Graphics.DrawLine(Outline, Bounds.Left, Bounds.Bottom - 1, Bounds.Right, Bounds.Bottom - 1);
+            Args.Graphics.DrawLine(Outline, Bounds.Right - 1, Bounds.Top + 3, Bounds.Right - 1, Bounds.Bottom - 4);
+        }
+        if (Bounds.Width <= 8)
+            return;
+        Bounds.Inflate(-4, 0);
+        using (SolidBrush Text = new SolidBrush(ForeColor))
+        using (StringFormat Format = new StringFormat())
+        {
+            if (Args.ColumnIndex == SortColumn && Bounds.Width > 14)
+            {
+                int X = Bounds.Right - 5;
+                int Y = Bounds.Top + Bounds.Height / 2;
+                int Direction = SortDescending ? 1 : -1;
+                Args.Graphics.FillPolygon(Text, new[] {
+                    new Point(X - 4, Y - 2 * Direction), new Point(X + 4, Y - 2 * Direction),
+                    new Point(X, Y + 3 * Direction)
+                });
+                Bounds.Width -= 13;
+            }
+            Format.LineAlignment = StringAlignment.Center;
+            Format.Trimming = StringTrimming.EllipsisCharacter;
+            Format.FormatFlags = StringFormatFlags.NoWrap;
+            Args.Graphics.DrawString(Args.Header.Text, Font, Text, Bounds, Format);
+        }
+    }
+
+    protected override void OnDrawItem(DrawListViewItemEventArgs Args) { Args.DrawDefault = true; }
+    protected override void OnDrawSubItem(DrawListViewSubItemEventArgs Args) { Args.DrawDefault = true; }
+
+    private sealed class ColumnSorter : System.Collections.IComparer
+    {
+        private readonly int Column;
+        private readonly bool Descending;
+        private readonly bool Numeric;
+        private readonly bool ScheduleColumn;
+
+        public ColumnSorter(int Column, bool Descending, bool Numeric, bool ScheduleColumn)
+        {
+            this.Column = Column;
+            this.Descending = Descending;
+            this.Numeric = Numeric;
+            this.ScheduleColumn = ScheduleColumn;
+        }
+
+        public int Compare(object Left, object Right)
+        {
+            ListViewItem FirstItem = (ListViewItem)Left;
+            ListViewItem SecondItem = (ListViewItem)Right;
+            if (ScheduleColumn)
+            {
+                bool FirstMissing = string.IsNullOrEmpty(FirstItem.SubItems[Column].Text);
+                bool SecondMissing = string.IsNullOrEmpty(SecondItem.SubItems[Column].Text);
+                if (FirstMissing != SecondMissing)
+                    return FirstMissing ? 1 : -1;
+            }
+            if (Descending)
+            {
+                ListViewItem Swap = FirstItem;
+                FirstItem = SecondItem;
+                SecondItem = Swap;
+            }
+            string First = FirstItem.SubItems[Column].Text;
+            string Second = SecondItem.SubItems[Column].Text;
+            if (ScheduleColumn)
+            {
+                int Order = string.CompareOrdinal(First, Second);
+                return Order == 0 && Column == 2
+                    ? string.CompareOrdinal(FirstItem.SubItems[3].Text, SecondItem.SubItems[3].Text)
+                    : Order;
+            }
+            int FirstCount, SecondCount;
+            if (Numeric && int.TryParse(First, out FirstCount) && int.TryParse(Second, out SecondCount))
+                return FirstCount.CompareTo(SecondCount);
+            return string.Compare(First, Second, System.StringComparison.CurrentCultureIgnoreCase);
+        }
+    }
+}
+
+public sealed class MmsWorkspaceProgress : ProgressBar
+{
+    public MmsWorkspaceProgress()
+    {
+        SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+    }
+
+    public new int Minimum { get { return base.Minimum; } set { base.Minimum = value; Invalidate(); } }
+    public new int Maximum { get { return base.Maximum; } set { base.Maximum = value; Invalidate(); } }
+    public new int Value { get { return base.Value; } set { base.Value = value; Invalidate(); } }
+
+    protected override void OnPaint(PaintEventArgs Args)
+    {
+        double Range = Maximum - Minimum;
+        if (Range <= 0 || Value <= Minimum)
+            return;
+
+        int FillWidth = (int)(ClientSize.Width * (Value - Minimum) / Range);
+        using (SolidBrush Fill = new SolidBrush(ForeColor))
+            Args.Graphics.FillRectangle(Fill, 0, 0, FillWidth, ClientSize.Height);
+    }
+}
+
+public sealed class MmsWorkspaceButton : Button
+{
+    public Color DisabledBackColor { get; set; }
+    public Color DisabledTextColor { get; set; }
+    public Color DisabledBorderColor { get; set; }
+
+    protected override void OnMouseEnter(System.EventArgs Args) { base.OnMouseEnter(Args); Invalidate(); }
+    protected override void OnMouseLeave(System.EventArgs Args) { base.OnMouseLeave(Args); Invalidate(); }
+    protected override void OnMouseDown(MouseEventArgs Args) { base.OnMouseDown(Args); Invalidate(); }
+    protected override void OnMouseUp(MouseEventArgs Args) { base.OnMouseUp(Args); Invalidate(); }
+
+    protected override void OnPaint(PaintEventArgs Args)
+    {
+        if (FlatStyle != FlatStyle.Flat || Parent == null)
+        {
+            base.OnPaint(Args);
+            return;
+        }
+
+        Rectangle Bounds = ClientRectangle;
+        bool Hover = Enabled && Bounds.Contains(PointToClient(Cursor.Position));
+        Color Background = !Enabled ? DisabledBackColor : !Hover ? BackColor :
+            Capture && MouseButtons == MouseButtons.Left ? FlatAppearance.MouseDownBackColor : FlatAppearance.MouseOverBackColor;
+        Color TextColor = Enabled ? ForeColor : DisabledTextColor;
+        Color Outline = Enabled ? FlatAppearance.BorderColor : DisabledBorderColor;
+        MmsRoundedSurface.Paint(Args.Graphics, Bounds, 12, Parent.BackColor, Background, Outline);
+        using (SolidBrush Caption = new SolidBrush(TextColor))
+        using (StringFormat Format = new StringFormat())
+        {
+            Format.Alignment = StringAlignment.Center;
+            Format.LineAlignment = StringAlignment.Center;
+            Format.Trimming = StringTrimming.EllipsisCharacter;
+            Format.FormatFlags = StringFormatFlags.NoWrap;
+            Bounds.Inflate(-4, 0);
+            Args.Graphics.DrawString(Text, Font, Caption, Bounds, Format);
+        }
+        if (Focused && ShowFocusCues)
+        {
+            Rectangle Focus = ClientRectangle;
+            Focus.Inflate(-4, -4);
+            ControlPaint.DrawFocusRectangle(Args.Graphics, Focus, TextColor, Background);
+        }
+    }
+}
+}
+'@
+}
+
+function New-MmsGuiLabel {
+    param(
+        [string]$Text, [int]$X, [int]$Y, [int]$Width, [int]$Height,
+        [System.Drawing.Font]$Font, [switch]$Muted
+    )
+    $Label = New-Object -TypeName System.Windows.Forms.Label
+    $Label.Text = $Text
+    $Label.Location = [System.Drawing.Point]::new($X, $Y)
+    $Label.Size = [System.Drawing.Size]::new($Width, $Height)
+    $Label.UseMnemonic = $false
+    if ($Font) { $Label.Font = $Font }
+    if ($Muted) { $Label.ForeColor = $Script:GuiTheme.Muted }
+    return $Label
+}
+
+function New-MmsGuiCard {
+    param([string]$Title, [int]$Width, [int]$Height, [System.Drawing.Font]$HeaderFont)
+
+    $Card = [MmsWorkspaceV2.MmsWorkspaceCard]::new()
+    $Card.Size = [System.Drawing.Size]::new($Width, $Height)
+    $Card.BackColor = $Script:GuiTheme.Card
+    $Card.BorderColor = $Script:GuiTheme.Border
+    $Card.AccessibleName = $Title
+    $Card.AccessibleRole = 'Grouping'
+    $Card.Controls.Add((New-MmsGuiLabel -Text $Title -X 14 -Y 11 -Width 260 -Height 25 -Font $HeaderFont))
+    $Card.Dock = 'Fill'
+    return $Card
+}
+
+function Add-MmsGuiFrame {
+    param(
+        [System.Windows.Forms.Control]$Control,
+        [System.Windows.Forms.Padding]$Padding,
+        [System.Drawing.Rectangle]$Bounds
+    )
+
+    $Parent = $Control.Parent
+    $Index = $Parent.Controls.GetChildIndex($Control)
+    $Frame = [MmsWorkspaceV2.MmsWorkspaceFrame]::new()
+    $Frame.Bounds = $Bounds
+    $Frame.Anchor = $Control.Anchor
+    $Frame.Padding = $Padding
+    $Frame.TabIndex = $Control.TabIndex
+    $Frame.BackColor = $Script:GuiTheme.Well
+    $Frame.BorderColor = $Script:GuiTheme.Border
+    $Frame.FocusColor = $Script:GuiTheme.Accent
+    $Control.Anchor = 'Top, Left'
+    $Frame.Controls.Add($Control)
+    $Parent.Controls.Add($Frame)
+    $Parent.Controls.SetChildIndex($Frame, $Index)
+}
+# ==================================================
+# ^^^^^ GUI Theme ^^^^^
+# ==================================================
+
+# ==================================================
 # MARK: GUI State Functions
 # ==================================================
 <#
@@ -1720,12 +2308,14 @@ function Update-ConferenceListView {
         [void]$Item.SubItems.Add($Conf.Id)
         [void]$Item.SubItems.Add([string]$Conf.Access)
         [void]$Item.SubItems.Add([string]$Conf.SessionCount)
-        if (-not $IsAccessible) { $Item.ForeColor = [System.Drawing.Color]::Gray }
+        $Item.ToolTipText = '{0} [{1}] - {2}' -f $Conf.Name, $Conf.Id, $Conf.Access
+        if (-not $IsAccessible) { $Item.ForeColor = $Script:GuiTheme.Muted }
         $Item.Tag = $Conf
         $Item.Checked = [bool]$Conf.Checked
         [void]$Script:LvConf.Items.Add($Item)
     }
     $Script:LvConf.EndUpdate()
+    $Script:LvConf.QueueColumnFit()
     $Script:SuppressEvents = $false
     Update-UiEvents
 }
@@ -1759,12 +2349,19 @@ function Update-SessionListView {
         }
         $Item = New-Object -TypeName System.Windows.Forms.ListViewItem -ArgumentList $Sess.ConfId
         [void]$Item.SubItems.Add($Sess.Title)
+        [void]$Item.SubItems.Add([string]$Sess.Date)
+        [void]$Item.SubItems.Add([string]$Sess.Time)
+        $Item.ToolTipText = $Sess.Title
+        if ($Sess.Date) {
+            $Item.ToolTipText += $Script:NewLine + ('{0} {1}' -f $Sess.Date, $Sess.Time).Trim()
+        }
         $Item.Tag = $Sess
         $Item.Checked = [bool]$Sess.Checked
         [void]$Script:LvSess.Items.Add($Item)
         $ShownCount++
     }
     $Script:LvSess.EndUpdate()
+    $Script:LvSess.QueueColumnFit()
     $Script:SuppressEvents = $false
 
     $SelectedCount = @($Script:SessionList | Where-Object { $_.Checked }).Count
@@ -1782,7 +2379,7 @@ function Set-UiBusy {
         if (-not $Busy) { $Script:Form.CompleteOperation() }
         if ($Script:Form.IsDisposed -or $Script:Form.ShutdownRequested) { $Script:CancelRequested = $true; return }
     }
-    foreach ($Ctrl in @($Script:BtnSignIn, $Script:TxtUser, $Script:TxtPass, $Script:BtnQuery, $Script:BtnDiscover, $Script:BtnAddConf, $Script:BtnDlSelected, $Script:BtnDlAll, $Script:BtnBrowse, $Script:ChkPast)) {
+    foreach ($Ctrl in @($Script:BtnSignIn, $Script:TxtUser, $Script:TxtPass, $Script:BtnQuery, $Script:BtnDiscover, $Script:BtnAddConf, $Script:BtnDlSelected, $Script:BtnDlAll, $Script:BtnBrowse, $Script:BtnChangeLog, $Script:ChkPast)) {
         if ($Ctrl -and -not $Ctrl.IsDisposed) { $Ctrl.Enabled = -not $Busy }
     }
     foreach ($Ctrl in @($Script:BtnDlSelected, $Script:BtnDlAll)) {
@@ -1809,10 +2406,9 @@ function Get-CheckedConferences {
 ### Purpose
 Construct the main Windows Forms interface and retain references used by state functions/handlers.
 ### Layout
-The default window is 1200 x 840 with a 1000 x 760 minimum. The top group contains
-credentials and conference actions; conference and session lists occupy the middle;
-download options, progress, status, and the multiline activity log appear below them.
-Anchors resize selected controls with the window; coordinates and column widths are explicit.
+The window opens at up to 1280 x 848 with a 980 x 700 minimum. A burgundy sidebar contains
+Sched sign-in and conference discovery. In the workspace, the conference and session cards
+grow with the window, above the download controls, activity log, and status strip.
 ### Initial State
 Show past years and Show unavailable conferences start checked, exposing all catalog entries.
 No sessions are preloaded. The password textbox is masked, the default download destination
@@ -1821,194 +2417,311 @@ constructing the controls does not itself sign in, discover IDs, or query schedu
 #>
 $Script:Form = New-Object -TypeName MmsContentForm
 $Script:Form.Text = 'MMS Session Content Downloader (Sched)'
-$Script:Form.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 1200, 840
-$Script:Form.MinimumSize = New-Object -TypeName System.Drawing.Size -ArgumentList 1000, 760
+$Script:Form.SuspendLayout()
+$Script:Form.MinimumSize = [System.Drawing.Size]::new(980, 700)
+$WorkArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$Script:Form.Size = [System.Drawing.Size]::new([Math]::Min(1280, $WorkArea.Width), [Math]::Min(848, $WorkArea.Height))
 $Script:Form.StartPosition = 'CenterScreen'
-$Script:Form.Font = New-Object -TypeName System.Drawing.Font -ArgumentList 'Segoe UI', 9
+$Script:Form.Font = [System.Drawing.Font]::new('Segoe UI', 9)
+$Script:Form.AutoScaleMode = 'Dpi'
+$Script:Form.AutoScaleDimensions = [System.Drawing.SizeF]::new(96, 96)
+$Script:Form.BackColor = $Script:GuiTheme.Canvas
+$Script:Form.ForeColor = $Script:GuiTheme.Text
+
+$SectionFont = [System.Drawing.Font]::new('Segoe UI', 12, [System.Drawing.FontStyle]::Bold)
+$HeadingFont = [System.Drawing.Font]::new('Segoe UI', 21, [System.Drawing.FontStyle]::Bold)
+$CaptionFont = [System.Drawing.Font]::new('Segoe UI', 8, [System.Drawing.FontStyle]::Bold)
+
+$Layout = New-Object -TypeName System.Windows.Forms.TableLayoutPanel
+$Layout.SuspendLayout()
+$Layout.Dock = 'Fill'
+$Layout.ColumnCount = 2
+$Layout.RowCount = 1
+[void]$Layout.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new('Absolute', 220))
+[void]$Layout.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new('Percent', 100))
+[void]$Layout.RowStyles.Add([System.Windows.Forms.RowStyle]::new('Percent', 100))
+
+$Workspace = New-Object -TypeName System.Windows.Forms.TableLayoutPanel
+$Workspace.SuspendLayout()
+$Workspace.Dock = 'Fill'
+$Workspace.Margin = [System.Windows.Forms.Padding]::new(0)
+$Workspace.Padding = [System.Windows.Forms.Padding]::new(18, 0, 18, 0)
+$Workspace.ColumnCount = 1
+$Workspace.RowCount = 3
+[void]$Workspace.ColumnStyles.Add([System.Windows.Forms.ColumnStyle]::new('Percent', 100))
+[void]$Workspace.RowStyles.Add([System.Windows.Forms.RowStyle]::new('Absolute', 86))
+[void]$Workspace.RowStyles.Add([System.Windows.Forms.RowStyle]::new('Percent', 100))
+[void]$Workspace.RowStyles.Add([System.Windows.Forms.RowStyle]::new('Absolute', 40))
+
+$Header = New-Object -TypeName System.Windows.Forms.Panel
+$Header.Dock = 'Fill'
+$Header.Margin = [System.Windows.Forms.Padding]::new(0)
+$Header.Controls.Add((New-MmsGuiLabel -Text 'Session Content Downloader' -X 0 -Y 14 -Width 630 -Height 42 -Font $HeadingFont))
+$Header.Controls.Add((New-MmsGuiLabel -Text 'Find MMS conferences, browse their schedules, and download session files.' -X 2 -Y 57 -Width 630 -Height 20 -Muted))
+$Workspace.Controls.Add($Header, 0, 0)
+
+$MainSplit = New-Object -TypeName System.Windows.Forms.SplitContainer
+$MainSplit.Orientation = 'Horizontal'
+$MainSplit.Dock = 'Fill'
+$MainSplit.Margin = [System.Windows.Forms.Padding]::new(0)
+$MainSplit.Size = [System.Drawing.Size]::new(1000, 650)
+$MainSplit.SplitterWidth = 8
+$MainSplit.SplitterDistance = 502
+$MainSplit.Panel1MinSize = 235
+$MainSplit.Panel2MinSize = 140
+$MainSplit.FixedPanel = 'Panel2'
+
+$Inventory = New-Object -TypeName System.Windows.Forms.SplitContainer
+$Inventory.Dock = 'Fill'
+$Inventory.Size = [System.Drawing.Size]::new(1000, 502)
+$Inventory.SplitterWidth = 10
+$Inventory.SplitterDistance = 460
+$Inventory.Panel1MinSize = 300
+$Inventory.Panel2MinSize = 270
+
+$LowerSplit = New-Object -TypeName System.Windows.Forms.SplitContainer
+$LowerSplit.Orientation = 'Horizontal'
+$LowerSplit.Dock = 'Fill'
+$LowerSplit.Size = [System.Drawing.Size]::new(1000, 280)
+$LowerSplit.SplitterWidth = 8
+$LowerSplit.SplitterDistance = 142
+$LowerSplit.Panel1MinSize = 140
+$LowerSplit.Panel2MinSize = 85
+$LowerSplit.FixedPanel = 'Panel1'
+$LowerSplit.Panel2Collapsed = $true
+$Script:ActivityHeight = 130
+# WinForms can leave Panel1 at its old width while Panel2 is collapsed.
+$LowerSplit.Add_ClientSizeChanged({
+        if ($This.Panel2Collapsed) { $This.Panel1.Size = $This.ClientSize }
+    })
 
 # ---------- Credentials / Query group ----------
 <#
 ### Credentials and Conference Actions
-Place Sign In immediately after the masked password field. Discover IDs appends candidates
-without loading sessions; Query Selected is in the conference panel. The second row
-also provides ID-only manual entry, Add and Query, and the Show past years visibility toggle.
+Place Sign In immediately after the masked password field. The discovery section keeps
+ID-only manual entry, Add and Query, Discover IDs, and the Show past years toggle together.
+Discover IDs appends candidates without loading sessions; Query Selected is in the conference card.
 #>
-$GrpCreds = New-Object -TypeName System.Windows.Forms.GroupBox
-$GrpCreds.Text = 'Sched Credentials and Conference Discovery'
-$GrpCreds.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 8
-$GrpCreds.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 1160, 88
-$GrpCreds.Anchor = 'Top, Left, Right'
-$Script:Form.Controls.Add($GrpCreds)
+$GrpCreds = New-Object -TypeName System.Windows.Forms.Panel
+$GrpCreds.Size = [System.Drawing.Size]::new(220, 710)
+$GrpCreds.Dock = 'Fill'
+$GrpCreds.Margin = [System.Windows.Forms.Padding]::new(0)
+$GrpCreds.BackColor = $Script:GuiTheme.Rail
+$GrpCreds.AccessibleName = 'Sched access and conference discovery'
+$GrpCreds.AccessibleRole = 'Grouping'
 
-$LblUser = New-Object -TypeName System.Windows.Forms.Label
-$LblUser.Text = 'Username:'
-$LblUser.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 12, 28
-$LblUser.AutoSize = $true
+$BrandMark = New-MmsGuiLabel -Text 'MMS' -X 18 -Y 22 -Width 42 -Height 34 -Font $CaptionFont
+$BrandMark.TextAlign = 'MiddleCenter'
+$BrandMark.BackColor = $Script:GuiTheme.Primary
+if ($HighContrast) { $BrandMark.ForeColor = [System.Drawing.SystemColors]::HighlightText }
+$GrpCreds.Controls.Add($BrandMark)
+$GrpCreds.Controls.Add((New-MmsGuiLabel -Text 'Content Studio' -X 71 -Y 17 -Width 132 -Height 25 -Font $SectionFont))
+$GrpCreds.Controls.Add((New-MmsGuiLabel -Text 'SCHED WORKSPACE' -X 72 -Y 44 -Width 132 -Height 17 -Font $CaptionFont -Muted))
+
+foreach ($Y in @(80, 301)) {
+    $Divider = New-Object -TypeName System.Windows.Forms.Panel
+    $Divider.Location = [System.Drawing.Point]::new(18, $Y)
+    $Divider.Size = [System.Drawing.Size]::new(184, 1)
+    $Divider.BackColor = $Script:GuiTheme.Border
+    $GrpCreds.Controls.Add($Divider)
+}
+
+$GrpCreds.Controls.Add((New-MmsGuiLabel -Text 'Sched access' -X 18 -Y 94 -Width 184 -Height 25 -Font $SectionFont))
+$GrpCreds.Controls.Add((New-MmsGuiLabel -Text 'Sign in to enable session downloads.' -X 18 -Y 124 -Width 184 -Height 36 -Muted))
+$LblUser = New-MmsGuiLabel -Text 'Username' -X 18 -Y 165 -Width 184 -Height 20
 $GrpCreds.Controls.Add($LblUser)
 
 $Script:TxtUser = New-Object -TypeName System.Windows.Forms.TextBox
-$Script:TxtUser.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 85, 25
-$Script:TxtUser.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 230, 24
+$Script:TxtUser.Location = [System.Drawing.Point]::new(18, 186)
+$Script:TxtUser.Size = [System.Drawing.Size]::new(184, 24)
+$Script:TxtUser.AccessibleName = $LblUser.Text
 $GrpCreds.Controls.Add($Script:TxtUser)
 
-$LblPass = New-Object -TypeName System.Windows.Forms.Label
-$LblPass.Text = 'Password:'
-$LblPass.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 335, 28
-$LblPass.AutoSize = $true
+$LblPass = New-MmsGuiLabel -Text 'Password' -X 18 -Y 217 -Width 184 -Height 20
 $GrpCreds.Controls.Add($LblPass)
 
 $Script:TxtPass = New-Object -TypeName System.Windows.Forms.TextBox
-$Script:TxtPass.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 405, 25
-$Script:TxtPass.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 230, 24
+$Script:TxtPass.Location = [System.Drawing.Point]::new(18, 238)
+$Script:TxtPass.Size = [System.Drawing.Size]::new(184, 24)
+$Script:TxtPass.AccessibleName = $LblPass.Text
 $Script:TxtPass.UseSystemPasswordChar = $true
 $GrpCreds.Controls.Add($Script:TxtPass)
 
-$Script:BtnSignIn = New-Object -TypeName System.Windows.Forms.Button
+$Script:BtnSignIn = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnSignIn.Text = 'Sign In'
-$Script:BtnSignIn.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 645, 22
-$Script:BtnSignIn.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 90, 30
+$Script:BtnSignIn.Location = [System.Drawing.Point]::new(18, 265)
+$Script:BtnSignIn.Size = [System.Drawing.Size]::new(184, 29)
 $GrpCreds.Controls.Add($Script:BtnSignIn)
 
-$Script:BtnDiscover = New-Object -TypeName System.Windows.Forms.Button
-$Script:BtnDiscover.Text = 'Discover IDs'
-$Script:BtnDiscover.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 760, 56
-$Script:BtnDiscover.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 110, 30
-$GrpCreds.Controls.Add($Script:BtnDiscover)
-
-$LblCustom = New-Object -TypeName System.Windows.Forms.Label
-$LblCustom.Text = 'Add ID manually (2027atmoa, midway):'
-$LblCustom.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 12, 61
-$LblCustom.AutoSize = $true
+$GrpCreds.Controls.Add((New-MmsGuiLabel -Text 'Conference discovery' -X 18 -Y 316 -Width 184 -Height 25 -Font $SectionFont))
+$LblCustom = New-MmsGuiLabel -Text 'Add conference by ID' -X 18 -Y 351 -Width 184 -Height 20
 $GrpCreds.Controls.Add($LblCustom)
 
 $Script:TxtCustom = New-Object -TypeName System.Windows.Forms.TextBox
-$Script:TxtCustom.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 290, 58
-$Script:TxtCustom.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 160, 24
+$Script:TxtCustom.Location = [System.Drawing.Point]::new(18, 372)
+$Script:TxtCustom.Size = [System.Drawing.Size]::new(184, 24)
+$Script:TxtCustom.AccessibleName = $LblCustom.Text
 $GrpCreds.Controls.Add($Script:TxtCustom)
+$GrpCreds.Controls.Add((New-MmsGuiLabel -Text 'e.g. 2027atmoa or midway' -X 18 -Y 396 -Width 184 -Height 20 -Muted))
 
-$Script:BtnAddConf = New-Object -TypeName System.Windows.Forms.Button
+$Script:BtnAddConf = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnAddConf.Text = 'Add and Query'
-$Script:BtnAddConf.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 460, 56
-$Script:BtnAddConf.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 110, 27
+$Script:BtnAddConf.Location = [System.Drawing.Point]::new(18, 423)
+$Script:BtnAddConf.Size = [System.Drawing.Size]::new(184, 30)
 $GrpCreds.Controls.Add($Script:BtnAddConf)
+
+$Script:BtnDiscover = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
+$Script:BtnDiscover.Text = 'Discover IDs'
+$Script:BtnDiscover.Location = [System.Drawing.Point]::new(18, 461)
+$Script:BtnDiscover.Size = [System.Drawing.Size]::new(184, 30)
+$GrpCreds.Controls.Add($Script:BtnDiscover)
 
 $Script:ChkPast = New-Object -TypeName System.Windows.Forms.CheckBox
 $Script:ChkPast.Text = 'Show past years'
-$Script:ChkPast.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 600, 60
+$Script:ChkPast.Location = [System.Drawing.Point]::new(18, 505)
 $Script:ChkPast.AutoSize = $true
 $Script:ChkPast.Checked = $true
 $GrpCreds.Controls.Add($Script:ChkPast)
+
+$RailFooter = New-MmsGuiLabel -Text 'Browse public schedules without signing in.' -X 18 -Y 656 -Width 184 -Height 38 -Muted
+$RailFooter.Anchor = 'Bottom, Left'
+$GrpCreds.Controls.Add($RailFooter)
 
 # ---------- Conferences group ----------
 <#
 ### Conference Inventory
 Display Conference, ID, Access, and Sessions columns with checkbox selection. Rows keep
-catalog insertion order, so new manual/discovered IDs appear at the end. Select All/None
+catalog insertion order until the user sorts by a column. Select All/None
 operate on visible rows; Show unavailable conferences includes Not queried and failed entries.
-Query Selected sits to the right of that visibility toggle and loads checked conferences.
+Query Selected loads checked conferences.
 #>
-$GrpConf = New-Object -TypeName System.Windows.Forms.GroupBox
-$GrpConf.Text = 'Conferences'
-$GrpConf.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 104
-$GrpConf.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 560, 330
-$GrpConf.Anchor = 'Top, Left'
-$Script:Form.Controls.Add($GrpConf)
+$GrpConf = New-MmsGuiCard -Title 'Conferences' -Width 480 -Height 344 -HeaderFont $SectionFont
+$GrpConf.Margin = [System.Windows.Forms.Padding]::new(0, 0, 6, 0)
+$GrpConf.Controls.Add((New-MmsGuiLabel -Text 'Check conferences, then query their schedules.' -X 14 -Y 46 -Width 285 -Height 20 -Muted))
 
-$Script:LvConf = New-Object -TypeName System.Windows.Forms.ListView
-$Script:LvConf.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 22
-$Script:LvConf.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 540, 260
+$Script:LvConf = [MmsWorkspaceV2.MmsWorkspaceList]::new()
+$Script:LvConf.Location = [System.Drawing.Point]::new(14, 72)
+$Script:LvConf.Size = [System.Drawing.Size]::new(452, 195)
+$Script:LvConf.Anchor = 'Top, Bottom, Left, Right'
+$Script:LvConf.AccessibleName = 'Conferences'
 $Script:LvConf.View = 'Details'
 $Script:LvConf.CheckBoxes = $true
 $Script:LvConf.FullRowSelect = $true
-$Script:LvConf.GridLines = $true
 $Script:LvConf.HideSelection = $false
-[void]$Script:LvConf.Columns.Add('Conference', 210)
-[void]$Script:LvConf.Columns.Add('ID', 85)
-[void]$Script:LvConf.Columns.Add('Access', 165)
+$Script:LvConf.ShowItemToolTips = $true
+$Script:LvConf.BalanceConferenceColumns = $true
+[void]$Script:LvConf.Columns.Add('Conference', 168)
+[void]$Script:LvConf.Columns.Add('ID', 76)
+[void]$Script:LvConf.Columns.Add('Access', 113)
 [void]$Script:LvConf.Columns.Add('Sessions', 60)
 $GrpConf.Controls.Add($Script:LvConf)
 
-$BtnConfAll = New-Object -TypeName System.Windows.Forms.Button
-$BtnConfAll.Text = 'Select All'
-$BtnConfAll.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 290
-$BtnConfAll.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 90, 28
-$GrpConf.Controls.Add($BtnConfAll)
-
-$BtnConfNone = New-Object -TypeName System.Windows.Forms.Button
-$BtnConfNone.Text = 'Select None'
-$BtnConfNone.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 106, 290
-$BtnConfNone.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 90, 28
-$GrpConf.Controls.Add($BtnConfNone)
-
 $Script:ChkShowAll = New-Object -TypeName System.Windows.Forms.CheckBox
 $Script:ChkShowAll.Text = 'Show unavailable conferences'
-$Script:ChkShowAll.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 210, 295
+$Script:ChkShowAll.Location = [System.Drawing.Point]::new(14, 274)
+$Script:ChkShowAll.Anchor = 'Bottom, Left'
 $Script:ChkShowAll.AutoSize = $true
 $Script:ChkShowAll.Checked = $true
 $GrpConf.Controls.Add($Script:ChkShowAll)
 
-$Script:BtnQuery = New-Object -TypeName System.Windows.Forms.Button
+$BtnConfAll = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
+$BtnConfAll.Text = 'Select All'
+$BtnConfAll.Location = [System.Drawing.Point]::new(14, 303)
+$BtnConfAll.Size = [System.Drawing.Size]::new(77, 29)
+$BtnConfAll.Anchor = 'Bottom, Left'
+$GrpConf.Controls.Add($BtnConfAll)
+
+$BtnConfNone = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
+$BtnConfNone.Text = 'Select None'
+$BtnConfNone.Location = [System.Drawing.Point]::new(98, 303)
+$BtnConfNone.Size = [System.Drawing.Size]::new(85, 29)
+$BtnConfNone.Anchor = 'Bottom, Left'
+$GrpConf.Controls.Add($BtnConfNone)
+
+$Script:BtnQuery = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnQuery.Text = 'Query Selected'
-$Script:BtnQuery.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 420, 290
-$Script:BtnQuery.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 130, 28
+$Script:BtnQuery.Location = [System.Drawing.Point]::new(348, 303)
+$Script:BtnQuery.Size = [System.Drawing.Size]::new(118, 29)
+$Script:BtnQuery.Anchor = 'Bottom, Right'
 $GrpConf.Controls.Add($Script:BtnQuery)
 
 # ---------- Sessions group ----------
 <#
 ### Loaded Sessions
-Display conference IDs and session titles with download checkboxes. The filter narrows
-displayed titles/IDs; Select All Shown checks visible rows, while Clear Selection clears
-all loaded session selections. The count label reports displayed, loaded, and checked totals.
+Display conference IDs, titles, dates, and local times with download checkboxes. The filter narrows
+displayed titles/IDs. Uncheck applies comma-separated title terms to all loaded sessions
+without hiding matches. Select All Shown checks visible rows, while Clear Selection clears
+all loaded selections. The count label reports displayed, loaded, and checked totals.
 #>
-$GrpSess = New-Object -TypeName System.Windows.Forms.GroupBox
-$GrpSess.Text = 'Sessions (check the ones to download)'
-$GrpSess.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 580, 104
-$GrpSess.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 590, 330
-$GrpSess.Anchor = 'Top, Left, Right'
-$Script:Form.Controls.Add($GrpSess)
+$GrpSess = New-MmsGuiCard -Title 'Sessions' -Width 520 -Height 344 -HeaderFont $SectionFont
+$GrpSess.Margin = [System.Windows.Forms.Padding]::new(6, 0, 0, 0)
 
-$LblFilter = New-Object -TypeName System.Windows.Forms.Label
-$LblFilter.Text = 'Filter:'
-$LblFilter.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 27
-$LblFilter.AutoSize = $true
+$LblFilter = New-MmsGuiLabel -Text 'Filter' -X 14 -Y 46 -Width 42 -Height 20 -Muted
 $GrpSess.Controls.Add($LblFilter)
 
 $Script:TxtFilter = New-Object -TypeName System.Windows.Forms.TextBox
-$Script:TxtFilter.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 55, 24
-$Script:TxtFilter.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 525, 24
+$Script:TxtFilter.Location = [System.Drawing.Point]::new(56, 43)
+$Script:TxtFilter.Size = [System.Drawing.Size]::new(450, 24)
 $Script:TxtFilter.Anchor = 'Top, Left, Right'
+$Script:TxtFilter.AccessibleName = 'Filter sessions by title or conference ID'
 $GrpSess.Controls.Add($Script:TxtFilter)
 
-$Script:LvSess = New-Object -TypeName System.Windows.Forms.ListView
-$Script:LvSess.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 54
-$Script:LvSess.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 570, 228
-$Script:LvSess.Anchor = 'Top, Left, Right'
+$LblUncheck = New-MmsGuiLabel -Text 'Uncheck' -X 14 -Y 76 -Width 55 -Height 20 -Muted
+$GrpSess.Controls.Add($LblUncheck)
+
+$TxtUncheck = New-Object -TypeName System.Windows.Forms.TextBox
+$TxtUncheck.Location = [System.Drawing.Point]::new(72, 73)
+$TxtUncheck.Size = [System.Drawing.Size]::new(365, 24)
+$TxtUncheck.Anchor = 'Top, Left, Right'
+$TxtUncheck.AccessibleName = 'Session title terms to uncheck, separated by commas'
+$GrpSess.Controls.Add($TxtUncheck)
+
+$BtnUncheck = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
+$BtnUncheck.Text = 'Apply'
+$BtnUncheck.Location = [System.Drawing.Point]::new(445, 70)
+$BtnUncheck.Size = [System.Drawing.Size]::new(61, 28)
+$BtnUncheck.Anchor = 'Top, Right'
+$BtnUncheck.AccessibleName = 'Apply uncheck terms to all loaded session titles'
+$GrpSess.Controls.Add($BtnUncheck)
+
+$Script:LvSess = [MmsWorkspaceV2.MmsWorkspaceList]::new()
+$Script:LvSess.Location = [System.Drawing.Point]::new(14, 104)
+$Script:LvSess.Size = [System.Drawing.Size]::new(492, 163)
+$Script:LvSess.Anchor = 'Top, Bottom, Left, Right'
+$Script:LvSess.AccessibleName = 'Sessions to download'
 $Script:LvSess.View = 'Details'
 $Script:LvSess.CheckBoxes = $true
 $Script:LvSess.FullRowSelect = $true
-$Script:LvSess.GridLines = $true
 $Script:LvSess.HideSelection = $false
-[void]$Script:LvSess.Columns.Add('Conf', 85)
-[void]$Script:LvSess.Columns.Add('Session Title', 460)
+$Script:LvSess.ShowItemToolTips = $true
+[void]$Script:LvSess.Columns.Add('Conf', 76)
+[void]$Script:LvSess.Columns.Add('Session Title', 176)
+[void]$Script:LvSess.Columns.Add('Date', 88)
+[void]$Script:LvSess.Columns.Add('Time', 137)
 $GrpSess.Controls.Add($Script:LvSess)
 
-$BtnSessAll = New-Object -TypeName System.Windows.Forms.Button
+$Script:LblSessCount = New-MmsGuiLabel -Text 'No sessions loaded yet' -X 14 -Y 276 -Width 492 -Height 20 -Muted
+$Script:LblSessCount.Anchor = 'Bottom, Left, Right'
+$Script:LblSessCount.AutoEllipsis = $true
+$GrpSess.Controls.Add($Script:LblSessCount)
+
+$BtnSessAll = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $BtnSessAll.Text = 'Select All Shown'
-$BtnSessAll.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 290
-$BtnSessAll.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 120, 28
+$BtnSessAll.Location = [System.Drawing.Point]::new(14, 303)
+$BtnSessAll.Size = [System.Drawing.Size]::new(116, 29)
+$BtnSessAll.Anchor = 'Bottom, Left'
 $GrpSess.Controls.Add($BtnSessAll)
 
-$BtnSessNone = New-Object -TypeName System.Windows.Forms.Button
+$BtnSessNone = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $BtnSessNone.Text = 'Clear Selection'
-$BtnSessNone.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 136, 290
-$BtnSessNone.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 110, 28
+$BtnSessNone.Location = [System.Drawing.Point]::new(137, 303)
+$BtnSessNone.Size = [System.Drawing.Size]::new(110, 29)
+$BtnSessNone.Anchor = 'Bottom, Left'
 $GrpSess.Controls.Add($BtnSessNone)
 
-$Script:LblSessCount = New-Object -TypeName System.Windows.Forms.Label
-$Script:LblSessCount.Text = 'No sessions loaded yet'
-$Script:LblSessCount.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 255, 296
-$Script:LblSessCount.AutoSize = $true
-$GrpSess.Controls.Add($Script:LblSessCount)
+$Inventory.Panel1.Controls.Add($GrpConf)
+$Inventory.Panel2.Controls.Add($GrpSess)
+$MainSplit.Panel1.Controls.Add($Inventory)
 
 # ---------- Download options group ----------
 <#
@@ -2017,99 +2730,201 @@ Choose the content destination, browse/open it, omit Session Info.txt, or compar
 file hashes. Separate actions download checked sessions or every loaded session from checked
 accessible conferences. Cancel is enabled by busy-state handling, not by folder selection.
 #>
-$GrpDl = New-Object -TypeName System.Windows.Forms.GroupBox
-$GrpDl.Text = 'Download'
-$GrpDl.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 442
-$GrpDl.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 1160, 110
-$GrpDl.Anchor = 'Top, Left, Right'
-$Script:Form.Controls.Add($GrpDl)
+$GrpDl = New-MmsGuiCard -Title 'Download' -Width 1000 -Height 140 -HeaderFont $SectionFont
+$GrpDl.Margin = [System.Windows.Forms.Padding]::new(0, 0, 0, 12)
 
-$LblLocation = New-Object -TypeName System.Windows.Forms.Label
-$LblLocation.Text = 'Download folder:'
-$LblLocation.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 12, 27
-$LblLocation.AutoSize = $true
+$LblLocation = New-MmsGuiLabel -Text 'Download folder' -X 14 -Y 46 -Width 110 -Height 20
 $GrpDl.Controls.Add($LblLocation)
 
 $Script:TxtLocation = New-Object -TypeName System.Windows.Forms.TextBox
-$Script:TxtLocation.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 110, 24
-$Script:TxtLocation.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 560, 24
+$Script:TxtLocation.Location = [System.Drawing.Point]::new(128, 43)
+$Script:TxtLocation.Size = [System.Drawing.Size]::new(663, 24)
+$Script:TxtLocation.Anchor = 'Top, Left, Right'
+$Script:TxtLocation.AccessibleName = $LblLocation.Text
 $Script:TxtLocation.Text = $Script:DefaultDownloadLocation
 $GrpDl.Controls.Add($Script:TxtLocation)
 
-$Script:BtnBrowse = New-Object -TypeName System.Windows.Forms.Button
+$Script:BtnBrowse = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnBrowse.Text = 'Browse...'
-$Script:BtnBrowse.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 680, 22
-$Script:BtnBrowse.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 80, 27
+$Script:BtnBrowse.Location = [System.Drawing.Point]::new(799, 40)
+$Script:BtnBrowse.Size = [System.Drawing.Size]::new(84, 28)
+$Script:BtnBrowse.Anchor = 'Top, Right'
 $GrpDl.Controls.Add($Script:BtnBrowse)
 
-$BtnOpenFolder = New-Object -TypeName System.Windows.Forms.Button
+$BtnOpenFolder = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $BtnOpenFolder.Text = 'Open Folder'
-$BtnOpenFolder.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 766, 22
-$BtnOpenFolder.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 90, 27
+$BtnOpenFolder.Location = [System.Drawing.Point]::new(891, 40)
+$BtnOpenFolder.Size = [System.Drawing.Size]::new(95, 28)
+$BtnOpenFolder.Anchor = 'Top, Right'
 $GrpDl.Controls.Add($BtnOpenFolder)
 
 $Script:ChkExclude = New-Object -TypeName System.Windows.Forms.CheckBox
 $Script:ChkExclude.Text = 'Exclude "Session Info.txt"'
-$Script:ChkExclude.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 880, 25
+$Script:ChkExclude.Location = [System.Drawing.Point]::new(14, 72)
 $Script:ChkExclude.AutoSize = $true
 $GrpDl.Controls.Add($Script:ChkExclude)
 
 $Script:ChkRehash = New-Object -TypeName System.Windows.Forms.CheckBox
 $Script:ChkRehash.Text = 'Re-download if file hash differs'
-$Script:ChkRehash.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 880, 50
+$Script:ChkRehash.Location = [System.Drawing.Point]::new(200, 72)
 $Script:ChkRehash.AutoSize = $true
 $GrpDl.Controls.Add($Script:ChkRehash)
 
-$Script:BtnDlSelected = New-Object -TypeName System.Windows.Forms.Button
+$Script:BtnDlSelected = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnDlSelected.Text = 'Download SELECTED Sessions'
-$Script:BtnDlSelected.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 12, 62
-$Script:BtnDlSelected.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 230, 36
+$Script:BtnDlSelected.Location = [System.Drawing.Point]::new(14, 96)
+$Script:BtnDlSelected.Size = [System.Drawing.Size]::new(214, 32)
 $Script:BtnDlSelected.Enabled = $false
 $GrpDl.Controls.Add($Script:BtnDlSelected)
 
-$Script:BtnDlAll = New-Object -TypeName System.Windows.Forms.Button
+$Script:BtnDlAll = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnDlAll.Text = 'Download ALL Sessions of Checked Conferences'
-$Script:BtnDlAll.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 250, 62
-$Script:BtnDlAll.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 330, 36
+$Script:BtnDlAll.Location = [System.Drawing.Point]::new(236, 96)
+$Script:BtnDlAll.Size = [System.Drawing.Size]::new(324, 32)
 $Script:BtnDlAll.Enabled = $false
 $GrpDl.Controls.Add($Script:BtnDlAll)
 
-$Script:BtnCancel = New-Object -TypeName System.Windows.Forms.Button
+$Script:BtnCancel = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
 $Script:BtnCancel.Text = 'Cancel'
-$Script:BtnCancel.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 590, 62
-$Script:BtnCancel.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 90, 36
+$Script:BtnCancel.Location = [System.Drawing.Point]::new(568, 96)
+$Script:BtnCancel.Size = [System.Drawing.Size]::new(86, 32)
 $Script:BtnCancel.Enabled = $false
 $GrpDl.Controls.Add($Script:BtnCancel)
+$LowerSplit.Panel1.Controls.Add($GrpDl)
 
 # ---------- Progress / status / log ----------
 <#
 ### Progress, Current Status, and Activity Log
 Provide session/conference work-item progress, a replaceable status label, and a read-only
 scrolling log. The log mirrors disk messages and expands vertically with the window.
+The header shows the active path and lets the user choose a different log file.
 Progress counts completed work items rather than transferred bytes.
 #>
-$Script:PbMain = New-Object -TypeName System.Windows.Forms.ProgressBar
-$Script:PbMain.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 562
-$Script:PbMain.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 1160, 20
-$Script:PbMain.Anchor = 'Top, Left, Right'
-$Script:Form.Controls.Add($Script:PbMain)
+$GrpLog = New-MmsGuiCard -Title 'Activity log' -Width 1000 -Height 125 -HeaderFont $SectionFont
+$GrpLog.Margin = [System.Windows.Forms.Padding]::new(0)
+$GrpLog.Controls[0].Width = 108
 
-$Script:LblStatus = New-Object -TypeName System.Windows.Forms.Label
-$Script:LblStatus.Text = 'Starting ...'
-$Script:LblStatus.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 588
-$Script:LblStatus.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 1160, 20
-$Script:LblStatus.Anchor = 'Top, Left, Right'
-$Script:Form.Controls.Add($Script:LblStatus)
+$Script:TxtLogPath = New-Object -TypeName System.Windows.Forms.TextBox
+$Script:TxtLogPath.Location = [System.Drawing.Point]::new(128, 12)
+$Script:TxtLogPath.Size = [System.Drawing.Size]::new(736, 24)
+$Script:TxtLogPath.Anchor = 'Top, Left, Right'
+$Script:TxtLogPath.ReadOnly = $true
+$Script:TxtLogPath.AccessibleName = 'Current activity log file path'
+$Script:TxtLogPath.Text = $Script:LogFile
+$GrpLog.Controls.Add($Script:TxtLogPath)
 
-$Script:TxtLog = New-Object -TypeName System.Windows.Forms.TextBox
-$Script:TxtLog.Location = New-Object -TypeName System.Drawing.Point -ArgumentList 10, 612
-$Script:TxtLog.Size = New-Object -TypeName System.Drawing.Size -ArgumentList 1160, 180
+$Script:BtnChangeLog = [MmsWorkspaceV2.MmsWorkspaceButton]::new()
+$Script:BtnChangeLog.Text = 'Change Log...'
+$Script:BtnChangeLog.Location = [System.Drawing.Point]::new(872, 7)
+$Script:BtnChangeLog.Size = [System.Drawing.Size]::new(114, 28)
+$Script:BtnChangeLog.Anchor = 'Top, Right'
+$GrpLog.Controls.Add($Script:BtnChangeLog)
+
+$Script:TxtLog = New-Object -TypeName System.Windows.Forms.RichTextBox
+$Script:TxtLog.Location = [System.Drawing.Point]::new(14, 39)
+$Script:TxtLog.Size = [System.Drawing.Size]::new(972, 74)
 $Script:TxtLog.Anchor = 'Top, Bottom, Left, Right'
 $Script:TxtLog.Multiline = $true
 $Script:TxtLog.ReadOnly = $true
+$Script:TxtLog.DetectUrls = $false
 $Script:TxtLog.ScrollBars = 'Vertical'
-$Script:TxtLog.Font = New-Object -TypeName System.Drawing.Font -ArgumentList 'Consolas', 9
-$Script:Form.Controls.Add($Script:TxtLog)
+$Script:TxtLog.Font = [System.Drawing.Font]::new('Consolas', 9)
+$Script:TxtLog.AccessibleName = 'Activity log'
+$GrpLog.Controls.Add($Script:TxtLog)
+$LowerSplit.Panel2.Controls.Add($GrpLog)
+$MainSplit.Panel2.Controls.Add($LowerSplit)
+$Workspace.Controls.Add($MainSplit, 0, 1)
+
+$StatusBar = New-Object -TypeName System.Windows.Forms.Panel
+$StatusBar.Size = [System.Drawing.Size]::new(1000, 40)
+$StatusBar.Dock = 'Fill'
+$StatusBar.Margin = [System.Windows.Forms.Padding]::new(0)
+
+$StatusMarker = New-Object -TypeName System.Windows.Forms.Panel
+$StatusMarker.Location = [System.Drawing.Point]::new(2, 16)
+$StatusMarker.Size = [System.Drawing.Size]::new(7, 7)
+$StatusMarker.BackColor = $Script:GuiTheme.Accent
+$StatusBar.Controls.Add($StatusMarker)
+
+$Script:LblStatus = New-MmsGuiLabel -Text 'Starting ...' -X 17 -Y 10 -Width 675 -Height 21 -Muted
+$Script:LblStatus.Anchor = 'Top, Left, Right'
+$Script:LblStatus.AutoEllipsis = $true
+$StatusBar.Controls.Add($Script:LblStatus)
+
+$Script:PbMain = [MmsWorkspaceV2.MmsWorkspaceProgress]::new()
+$Script:PbMain.Location = [System.Drawing.Point]::new(838, 15)
+$Script:PbMain.Size = [System.Drawing.Size]::new(162, 9)
+$Script:PbMain.Anchor = 'Top, Right'
+$Script:PbMain.BackColor = $Script:GuiTheme.Button
+$Script:PbMain.ForeColor = $Script:GuiTheme.Accent
+$Script:PbMain.AccessibleName = 'Operation progress'
+$StatusBar.Controls.Add($Script:PbMain)
+
+$LnkActivity = New-Object -TypeName System.Windows.Forms.LinkLabel
+$LnkActivity.Text = 'Show Activity log'
+$LnkActivity.Location = [System.Drawing.Point]::new(704, 9)
+$LnkActivity.Size = [System.Drawing.Size]::new(123, 22)
+$LnkActivity.Anchor = 'Top, Right'
+if (-not $HighContrast) {
+    $LnkActivity.LinkColor = $Script:GuiTheme.Accent
+    $LnkActivity.ActiveLinkColor = $Script:GuiTheme.Text
+}
+$StatusBar.Controls.Add($LnkActivity)
+$Workspace.Controls.Add($StatusBar, 0, 2)
+
+foreach ($InputControl in @($Script:TxtUser, $Script:TxtPass, $Script:TxtCustom, $Script:TxtFilter, $TxtUncheck, $Script:TxtLocation, $Script:TxtLogPath, $Script:TxtLog)) {
+    $InputControl.BackColor = $Script:GuiTheme.Well
+    $InputControl.ForeColor = $Script:GuiTheme.Text
+    $InputControl.BorderStyle = 'FixedSingle'
+    if (-not $HighContrast) {
+        $InputBounds = $InputControl.Bounds
+        $InputControl.BorderStyle = 'None'
+        Add-MmsGuiFrame -Control $InputControl -Padding ([System.Windows.Forms.Padding]::new(6, 4, 6, 4)) -Bounds $InputBounds
+    }
+}
+foreach ($List in @($Script:LvConf, $Script:LvSess)) {
+    $List.BackColor = $Script:GuiTheme.Well
+    $List.ForeColor = $Script:GuiTheme.Text
+    $List.BorderStyle = 'FixedSingle'
+    $List.HeaderBackColor = $Script:GuiTheme.Button
+    $List.HeaderBorderColor = $Script:GuiTheme.Border
+    $List.OwnerDraw = -not $HighContrast
+    if (-not $HighContrast) {
+        $ListBounds = $List.Bounds
+        $List.BorderStyle = 'None'
+        Add-MmsGuiFrame -Control $List -Padding ([System.Windows.Forms.Padding]::new(4)) -Bounds $ListBounds
+    }
+}
+if (-not $HighContrast) {
+    foreach ($CheckBox in @($Script:ChkPast, $Script:ChkShowAll, $Script:ChkExclude, $Script:ChkRehash)) {
+        $CheckBox.FlatStyle = 'Flat'
+        $CheckBox.FlatAppearance.BorderColor = $Script:GuiTheme.Accent
+        $CheckBox.FlatAppearance.CheckedBackColor = $Script:GuiTheme.Primary
+    }
+    $PrimaryButtons = @($Script:BtnSignIn, $Script:BtnQuery, $Script:BtnDlSelected)
+    foreach ($Button in ($PrimaryButtons + @($Script:BtnDiscover, $Script:BtnAddConf, $BtnConfAll, $BtnConfNone, $BtnUncheck, $BtnSessAll, $BtnSessNone, $Script:BtnBrowse, $BtnOpenFolder, $Script:BtnDlAll, $Script:BtnCancel, $Script:BtnChangeLog))) {
+        $IsPrimary = $Button -in $PrimaryButtons
+        $Button.FlatStyle = 'Flat'
+        $Button.UseVisualStyleBackColor = $false
+        $Button.BackColor = if ($IsPrimary) { $Script:GuiTheme.Primary } else { $Script:GuiTheme.Button }
+        $Button.FlatAppearance.BorderColor = if ($IsPrimary) { $Script:GuiTheme.Accent } else { $Script:GuiTheme.Border }
+        $Button.FlatAppearance.MouseOverBackColor = if ($IsPrimary) { $Script:GuiTheme.PrimaryOver } else { $Script:GuiTheme.Hover }
+        $Button.FlatAppearance.MouseDownBackColor = $Script:GuiTheme.Well
+        if ($Button -is [MmsWorkspaceV2.MmsWorkspaceButton]) {
+            $Button.DisabledBackColor = $Script:GuiTheme.Well
+            $Button.DisabledTextColor = $Script:GuiTheme.Muted
+            $Button.DisabledBorderColor = $Script:GuiTheme.Border
+        }
+    }
+}
+
+$Layout.Controls.Add($GrpCreds, 0, 0)
+$Layout.Controls.Add($Workspace, 1, 0)
+$Script:Form.Controls.Add($Layout)
+# Give each nested table its final bounds before it lays out anchored controls.
+$Script:Form.ResumeLayout($true)
+$Layout.ResumeLayout($true)
+$Workspace.ResumeLayout($true)
 # ==================================================
 # ^^^^^ Build GUI ^^^^^
 # ==================================================
@@ -2133,8 +2948,8 @@ normalize/validate an ID, append only new entries, preserve other results, and c
 Conference checks filter loaded sessions; session checks independently select download targets.
 ### Visibility and Lifecycle
 Show past years changes visibility without network queries. Hiding non-manual past entries
-clears their conference/session selections while retaining loaded objects. Form Shown logs
-startup and displays the catalog only. Cancel stops the active operation, including pending
+clears their conference/session selections while retaining loaded objects. Form Shown displays
+the catalog without starting the activity log. Cancel stops the active operation, including pending
 HTTP work. Native window closing records shutdown and defers disposal until work unwinds;
 there is no PowerShell FormClosing callback to invoke after its pipeline has stopped.
 ### Download Target Differences
@@ -2143,6 +2958,20 @@ Bulk conference downloads require checked accessible conferences, ignore the ses
 filter, and display a confirmation before starting the shared download-job function.
 #>
 # ---------- In-window Sign In ----------
+function Set-SignInButtonAppearance {
+    param([bool]$SignedIn)
+
+    $Button = $Script:BtnSignIn
+    $Button.Text = if ($SignedIn) { 'Signed In' } else { 'Sign In' }
+    if ($HighContrast) { return }
+
+    $Button.BackColor = if ($SignedIn) { $Script:GuiTheme.SignedIn } else { $Script:GuiTheme.Primary }
+    $Button.ForeColor = if ($SignedIn) { $Script:GuiTheme.SignedText } else { $Script:GuiTheme.Text }
+    $Button.FlatAppearance.BorderColor = if ($SignedIn) { $Script:GuiTheme.SignedIn } else { $Script:GuiTheme.Accent }
+    $Button.FlatAppearance.MouseOverBackColor = if ($SignedIn) { $Script:GuiTheme.SignedOver } else { $Script:GuiTheme.PrimaryOver }
+    $Button.FlatAppearance.MouseDownBackColor = if ($SignedIn) { $Script:GuiTheme.SignedDown } else { $Script:GuiTheme.Well }
+}
+
 # Verify credentials for one conference; public fallback is not considered successful sign-in.
 $Script:BtnSignIn.Add_Click({
         if ($Script:IsBusy) { return }
@@ -2164,7 +2993,7 @@ $Script:BtnSignIn.Add_Click({
                 $Script:Credential = $NewCredential
                 $Script:Sessions.Clear()
                 $Script:EventCache.Clear()
-                $Script:BtnSignIn.Text = 'Signed In'
+                Set-SignInButtonAppearance -SignedIn $true
                 Set-Status -Text ('Signed in to ' + $SignInConf.Name + ' as ' + $NewCredential.UserName)
                 Write-Log -Message ('Sign-in verified for ' + $SignInConf.Id)
             }
@@ -2187,7 +3016,7 @@ $CredentialChanged = {
     $Script:Credential = $null
     $Script:Sessions.Clear()
     $Script:EventCache.Clear()
-    $Script:BtnSignIn.Text = 'Sign In'
+    Set-SignInButtonAppearance -SignedIn $false
     $Script:BtnDlSelected.Enabled = $false
     $Script:BtnDlAll.Enabled = $false
 }
@@ -2300,6 +3129,44 @@ $Script:ChkPast.Add_CheckedChanged({
 # Text changes only filter display; Select All Shown checks visible rows and Clear Selection clears all.
 $Script:TxtFilter.Add_TextChanged({ Update-SessionListView })
 
+$BtnUncheck.Add_Click({
+        $Terms = @($TxtUncheck.Text.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        if ($Terms.Count -eq 0) {
+            Set-Status -Text 'Enter one or more session title terms, separated by commas.'
+            return
+        }
+
+        Sync-SessionChecks
+        $UncheckedCount = 0
+        foreach ($Sess in $Script:SessionList) {
+            if (-not $Sess.Checked) { continue }
+            foreach ($Term in $Terms) {
+                if ($Sess.Title.IndexOf($Term, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    $Sess.Checked = $false
+                    $UncheckedCount++
+                    break
+                }
+            }
+        }
+
+        # Keep visible rows in sync so the list refresh cannot restore their old checks.
+        $Script:SuppressEvents = $true
+        try {
+            foreach ($Item in $Script:LvSess.Items) {
+                if ($Item.Checked -and -not $Item.Tag.Checked) { $Item.Checked = $false }
+            }
+        }
+        finally { $Script:SuppressEvents = $false }
+
+        Update-SessionListView
+        if ($UncheckedCount -eq 0) {
+            Set-Status -Text 'No checked session titles matched.'
+        }
+        else {
+            Set-Status -Text ('Unchecked {0} matching session(s).' -f $UncheckedCount)
+        }
+    })
+
 $Script:LvSess.Add_ItemChecked({
         if ($Script:SuppressEvents) { return }
         $_.Item.Tag.Checked = [bool]$_.Item.Checked
@@ -2322,13 +3189,93 @@ $BtnSessNone.Add_Click({
         Update-SessionListView
     })
 
+# ---------- Show / hide activity log ----------
+$LnkActivity.Add_LinkClicked({
+        if (-not $LowerSplit.Panel2Collapsed) {
+            $Script:ActivityHeight = $LowerSplit.Panel2.Height
+            $MainSplit.Panel2MinSize = $LowerSplit.Panel1MinSize
+            $LowerSplit.Panel2Collapsed = $true
+            $MainSplit.SplitterDistance += $Script:ActivityHeight + $LowerSplit.SplitterWidth
+            $LnkActivity.Text = 'Show Activity log'
+            return
+        }
+
+        if (-not $Script:LogFile) {
+            if (-not $Script:DownloadFolderChosen) {
+                Set-Status -Text 'Use Browse to choose a download folder before starting the activity log.'
+                return
+            }
+            try {
+                $Folder = $Script:TxtLocation.Text.Trim()
+                $Path = Join-Path -Path $Folder -ChildPath ($Script:RunStamp + '-MMS-Download-Log.txt')
+                $Suffix = 2
+                while ($true) {
+                    try {
+                        $Stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+                        $Stream.Dispose()
+                        break
+                    }
+                    catch [System.IO.IOException] {
+                        if (-not [System.IO.File]::Exists($Path)) { throw }
+                        $Path = Join-Path -Path $Folder -ChildPath ('{0}-MMS-Download-Log-{1}.txt' -f $Script:RunStamp, $Suffix++)
+                    }
+                }
+            }
+            catch {
+                [void][System.Windows.Forms.MessageBox]::Show($Script:Form, ('Unable to start the activity log: ' + $_.Exception.Message), 'Activity Log', 'OK', 'Error')
+                return
+            }
+            $Script:LogFile = $Path
+            $Script:TxtLogPath.Text = $Path
+        }
+
+        $DownloadHeight = $LowerSplit.Height
+        $RequestedDistance = $MainSplit.SplitterDistance - $Script:ActivityHeight - $LowerSplit.SplitterWidth
+        $MainSplit.SplitterDistance = [Math]::Max($MainSplit.Panel1MinSize, $RequestedDistance)
+        $MainSplit.Panel2MinSize = $LowerSplit.Panel1MinSize + $LowerSplit.SplitterWidth + $LowerSplit.Panel2MinSize
+        $LowerSplit.Panel2Collapsed = $false
+        $LowerSplit.SplitterDistance = [Math]::Min($DownloadHeight, $LowerSplit.Height - $LowerSplit.Panel2MinSize - $LowerSplit.SplitterWidth)
+        $LnkActivity.Text = 'Hide Activity log'
+        if ($Script:TxtLog.TextLength -eq 0) { Write-Log -Message ('Activity logging started. Log file: ' + $Script:LogFile) }
+    })
+
+# ---------- Change activity log ----------
+$Script:BtnChangeLog.Add_Click({
+        if ($Script:IsBusy) { return }
+        $Dialog = New-Object -TypeName System.Windows.Forms.SaveFileDialog
+        try {
+            $Dialog.Title = 'Choose a new activity log (the timestamp prefix is kept)'
+            $Dialog.InitialDirectory = [System.IO.Path]::GetDirectoryName($Script:LogFile)
+            $Dialog.FileName = [System.IO.Path]::GetFileName($Script:LogFile)
+            $Dialog.Filter = 'Text logs (*.txt)|*.txt|All files (*.*)|*.*'
+            $Dialog.DefaultExt = 'txt'
+            $Dialog.CheckPathExists = $true
+            $Dialog.OverwritePrompt = $false
+            $Dialog.RestoreDirectory = $true
+            if ($Dialog.ShowDialog($Script:Form) -eq [System.Windows.Forms.DialogResult]::OK) {
+                Set-ActivityLogPath -Path $Dialog.FileName
+            }
+        }
+        catch {
+            [void][System.Windows.Forms.MessageBox]::Show($Script:Form, ('Unable to change the activity log: ' + $_.Exception.Message), 'Activity Log', 'OK', 'Error')
+        }
+        finally { $Dialog.Dispose() }
+    })
+
 # ---------- Browse / Open folder ----------
 # Browse selects a base content destination; Open Folder requires an already existing directory.
+$Script:TxtLocation.Add_TextChanged({ $Script:DownloadFolderChosen = $false })
 $Script:BtnBrowse.Add_Click({
         $Dialog = New-Object -TypeName System.Windows.Forms.FolderBrowserDialog
-        $Dialog.Description = 'Select the base download folder'
-        if (Test-Path -Path $Script:TxtLocation.Text) { $Dialog.SelectedPath = $Script:TxtLocation.Text }
-        if ($Dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $Script:TxtLocation.Text = $Dialog.SelectedPath }
+        try {
+            $Dialog.Description = 'Select the base download folder'
+            if (Test-Path -LiteralPath $Script:TxtLocation.Text -PathType Container) { $Dialog.SelectedPath = $Script:TxtLocation.Text }
+            if ($Dialog.ShowDialog($Script:Form) -eq [System.Windows.Forms.DialogResult]::OK) {
+                $Script:TxtLocation.Text = $Dialog.SelectedPath
+                $Script:DownloadFolderChosen = $true
+            }
+        }
+        finally { $Dialog.Dispose() }
     })
 
 $BtnOpenFolder.Add_Click({
@@ -2385,9 +3332,8 @@ $Script:BtnCancel.Add_Click({
 # ---------- Form events ----------
 # Native form closing tracks shutdown without invoking a stopped PowerShell pipeline.
 
-# On initial display, log startup and show the preloaded catalog without authentication or network queries.
+# On initial display, show the preloaded catalog without logging, authentication, or network queries.
 $Script:Form.Add_Shown({
-        Write-Log -Message ('MMS Session Content Downloader started. Log file: ' + $Script:LogFile)
         Update-ConferenceListView
         $Script:Form.Activate()
         Set-Status -Text 'Public content'
