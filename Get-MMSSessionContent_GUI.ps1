@@ -149,6 +149,9 @@
         Marion, North Carolina
         https://www.my02dcents.com
 
+    MMS Conference Website:
+        https://mmsmoa.sched.com
+
     GUI Enhancements Include:
 
         - Dark Windows Forms workspace with a dedicated Sched access and discovery sidebar
@@ -176,7 +179,7 @@
              - Download all sessions from selected conferences
              - Download selected sessions only
              - Review session metadata before downloading
-        7. Enable activity logging separately if desired; download results are exported after a job.
+        7. Enable activity logging separately if desired.
 
     Requirements:
 
@@ -187,11 +190,7 @@
         - Write permission to C:\Scripts and the selected download folder
         - Optional ImportExcel module for Excel reports; otherwise CSV is used
 
-.INPUTS
-    None. The script has no command-line parameters and does not accept pipeline input.
-    Conference IDs, credentials, selections, and download options are entered in the GUI.
-
-.OUTPUTS
+    ## Files Written
 
     Session Content:
         <DownloadLocation>\mms<ConferenceId>\<SanitizedSessionTitle>\
@@ -205,6 +204,7 @@
     Log File:
         <SelectedDownloadFolder>\yyyy-MM-dd_HHmm-MMS-Download-Log.txt
         Created only after the download folder is chosen and Activity log is opened.
+        If the name is taken, a number is added before .txt, starting with -2.
 
     Results Export:
         C:\Scripts\yyyy-MM-dd_HHmm-MMS-Download-Results.xlsx
@@ -219,7 +219,14 @@
         Downloaded, Updated, Skipped, Failed, Failed (session page),
         Failed (login), Failed (session files), No files
 
-    No result report is written when the download job has no result records.
+    A result report is started only if the job was not cancelled and has result records.
+
+.INPUTS
+    None. The script has no command-line parameters and does not accept pipeline input.
+    Conference IDs, credentials, selections, and download options are entered in the GUI.
+
+.OUTPUTS
+    None. The script does not emit objects to the pipeline.
 
 .NOTES
 
@@ -228,7 +235,7 @@
     Author:                Keith Nail
     Website:               https://www.my02dcents.com
     Created:               2026-10-23
-    Documentation Updated: 2026-12-26
+    Documentation Updated: 2026-12-27
 
     Based On:
         Get-MMSSessionContent.ps1 Version 1.7.4
@@ -255,7 +262,28 @@
         - GUI Theme: native Windows Forms controls, rounded surfaces, and table sorting.
         - GUI State Functions: selection synchronization, filtering, busy-state controls.
         - Build GUI: credentials, conference/session lists, downloads, status, log.
+            - Main Form and Split Layout
+            - Credentials and Conference Actions
+            - Conference Inventory
+            - Loaded Sessions
+            - Download Options and Actions
+            - Progress, Current Status, and Activity Log
+            - Styling and Final Layout
         - Event Handlers: user actions, visibility changes, cancellation, startup display.
+            - In-Window Sign In
+            - Credential Edits
+            - Query Selected Conferences and Discover IDs
+            - Query a Manual Conference
+            - Conference Selection and Availability
+            - Past Conference Visibility
+            - Session Filtering and Selection
+            - Activity Log Visibility
+            - Change Activity Log
+            - Browse and Open Download Folder
+            - Download Selected Sessions
+            - Download All Sessions of Checked Conferences
+            - Cancel Active Operation
+            - Initial Form Display
         - Launch GUI: modal application loop and form disposal.
 
         ## Operational Notes
@@ -308,17 +336,14 @@
 
 .LINK
 
-    GUI Project Author
     https://www.my02dcents.com
 
 .LINK
 
-    Original CopyMMSFiles Project
     https://github.com/AndrewJNet/CopyMMSFiles
 
 .LINK
 
-    MMS Conference Website
     https://mmsmoa.sched.com
 
 #>
@@ -758,7 +783,36 @@ function Invoke-CancellableWebRequest {
     }
 }
 
-# Centralize Sched options and the single delayed HTTP 429 retry, respecting cancellation.
+<#
+.SYNOPSIS
+    Sends a cancellable HTTP request to Sched.
+
+.DESCRIPTION
+    Uses the supplied web session and passes a 30-second timeout to Invoke-WebRequest.
+    On HTTP 429, waits 20 seconds and retries once unless cancellation is requested.
+    Other request errors propagate.
+
+.PARAMETER Uri
+    The Sched URL to request.
+
+.PARAMETER WebSession
+    The web session that carries cookies for the conference.
+
+.PARAMETER Method
+    The HTTP method. Defaults to GET.
+
+.PARAMETER Body
+    The optional request body.
+
+.PARAMETER Headers
+    Optional request headers.
+
+.PARAMETER OutFile
+    The optional path where the response body is saved.
+
+.OUTPUTS
+    A web response object when OutFile is omitted. No pipeline output when saving to OutFile.
+#>
 function Invoke-SchedRequest {
     param(
         [Parameter(Mandatory = $true)][string]$Uri,
@@ -911,6 +965,24 @@ function Get-EventLinkPairs {
     return $UniquePairs
 }
 
+<#
+.SYNOPSIS
+    Extracts session dates and times from Sched schedule HTML.
+
+.DESCRIPTION
+    Reads timing from each session's own schedule block without making another request.
+    Keeps the times and optional time-zone labels as reported by Sched; it does not
+    convert them to the computer's time zone.
+
+.PARAMETER Html
+    The HTML from the Sched schedule page.
+
+.OUTPUTS
+    System.Collections.Hashtable. Keys are relative event URLs. Each value has a Date
+    in yyyy-MM-dd format and a Time with the start and optional end in HH:mm:ss format,
+    followed by the Sched time-zone label if available. Sessions without a parseable
+    date are omitted. If the date is parsed but the start time is not, Time is empty.
+#>
 function Get-SchedTimingByUrl {
     param([string]$Html)
 
@@ -1427,9 +1499,10 @@ function Confirm-ConferenceSession {
 ### Purpose
 Download Sched-hosted attachments and optional session metadata, then summarize the job.
 ### File and Folder Handling
-`Save-SessionFile` returns Downloaded, Updated, Skipped, or Failed. Existing files are
-skipped by default. Optional hash comparison downloads to a temporary file, replaces differing
-content, and removes matching/failed temporary copies. Failed new downloads are removed.
+`Save-SessionFile` returns Downloaded, Updated, Skipped, Failed, or Cancelled. Existing
+files are skipped by default. Optional hash comparison downloads to a temporary file,
+replaces differing content, and removes matching/failed temporary copies. Failed new
+downloads are removed.
 `Save-ConferenceSession` builds `<DownloadLocation>\mms<Id>\<SanitizedSessionTitle>`,
 retrieves the event page, optionally writes Session Info.txt, and deduplicates hosted links.
 File names are decoded/sanitized; long output paths are shortened toward 255 characters
@@ -1441,11 +1514,12 @@ Before any session content is written, authenticate each distinct target confere
 If any conference fails that preflight, stop the entire job without writing session metadata
 or attachments. The shared job entry point also rejects attempts without completed Sign In.
 Outcomes include file statuses, session-page/login failures, and sessions without files.
-The finally block logs totals, exports any result records, and restores operation controls.
+The finally block logs a summary and restores operation controls. It starts a result
+export only when the job is not cancelled and has result records.
 ### Cancellation and Scope
 Cancellation is checked between sessions/files and while HTTP requests are pending.
 Partial new downloads and hash-check temporary files are removed; completed files remain.
-Cancelled jobs skip result export, and shutdown avoids further UI updates.
+Shutdown avoids further UI updates.
 Only discovered hosted-file URLs are downloaded. Writing metadata and discovering attachments
 depend on Sched HTML structure, and metadata generation can occur even when no files exist.
 #>
@@ -2415,6 +2489,10 @@ No sessions are preloaded. The password textbox is masked, the default download 
 is populated, and Cancel starts disabled. Event handlers are registered in the next section;
 constructing the controls does not itself sign in, discover IDs, or query schedules.
 #>
+
+# ========================================
+# MARK: Main Form and Split Layout
+# ========================================
 $Script:Form = New-Object -TypeName MmsContentForm
 $Script:Form.Text = 'MMS Session Content Downloader (Sched)'
 $Script:Form.SuspendLayout()
@@ -2494,8 +2572,13 @@ $Script:ActivityHeight = 130
 $LowerSplit.Add_ClientSizeChanged({
         if ($This.Panel2Collapsed) { $This.Panel1.Size = $This.ClientSize }
     })
+# ========================================
+# ^^^^^ Main Form and Split Layout ^^^^^
+# ========================================
 
-# ---------- Credentials / Query group ----------
+# ========================================
+# MARK: Credentials and Conference Actions
+# ========================================
 <#
 ### Credentials and Conference Actions
 Place Sign In immediately after the masked password field. The discovery section keeps
@@ -2586,8 +2669,13 @@ $GrpCreds.Controls.Add($Script:ChkPast)
 $RailFooter = New-MmsGuiLabel -Text 'Browse public schedules without signing in.' -X 18 -Y 656 -Width 184 -Height 38 -Muted
 $RailFooter.Anchor = 'Bottom, Left'
 $GrpCreds.Controls.Add($RailFooter)
+# ========================================
+# ^^^^^ Credentials and Conference Actions ^^^^^
+# ========================================
 
-# ---------- Conferences group ----------
+# ========================================
+# MARK: Conference Inventory
+# ========================================
 <#
 ### Conference Inventory
 Display Conference, ID, Access, and Sessions columns with checkbox selection. Rows keep
@@ -2644,11 +2732,16 @@ $Script:BtnQuery.Location = [System.Drawing.Point]::new(348, 303)
 $Script:BtnQuery.Size = [System.Drawing.Size]::new(118, 29)
 $Script:BtnQuery.Anchor = 'Bottom, Right'
 $GrpConf.Controls.Add($Script:BtnQuery)
+# ========================================
+# ^^^^^ Conference Inventory ^^^^^
+# ========================================
 
-# ---------- Sessions group ----------
+# ========================================
+# MARK: Loaded Sessions
+# ========================================
 <#
 ### Loaded Sessions
-Display conference IDs, titles, dates, and local times with download checkboxes. The filter narrows
+Display conference IDs, titles, dates, and Sched times with download checkboxes. The filter narrows
 displayed titles/IDs. Uncheck applies comma-separated title terms to all loaded sessions
 without hiding matches. Select All Shown checks visible rows, while Clear Selection clears
 all loaded selections. The count label reports displayed, loaded, and checked totals.
@@ -2722,8 +2815,13 @@ $GrpSess.Controls.Add($BtnSessNone)
 $Inventory.Panel1.Controls.Add($GrpConf)
 $Inventory.Panel2.Controls.Add($GrpSess)
 $MainSplit.Panel1.Controls.Add($Inventory)
+# ========================================
+# ^^^^^ Loaded Sessions ^^^^^
+# ========================================
 
-# ---------- Download options group ----------
+# ========================================
+# MARK: Download Options and Actions
+# ========================================
 <#
 ### Download Options and Actions
 Choose the content destination, browse/open it, omit Session Info.txt, or compare existing
@@ -2791,8 +2889,13 @@ $Script:BtnCancel.Size = [System.Drawing.Size]::new(86, 32)
 $Script:BtnCancel.Enabled = $false
 $GrpDl.Controls.Add($Script:BtnCancel)
 $LowerSplit.Panel1.Controls.Add($GrpDl)
+# ========================================
+# ^^^^^ Download Options and Actions ^^^^^
+# ========================================
 
-# ---------- Progress / status / log ----------
+# ========================================
+# MARK: Progress, Current Status, and Activity Log
+# ========================================
 <#
 ### Progress, Current Status, and Activity Log
 Provide session/conference work-item progress, a replaceable status label, and a read-only
@@ -2871,7 +2974,13 @@ if (-not $HighContrast) {
 }
 $StatusBar.Controls.Add($LnkActivity)
 $Workspace.Controls.Add($StatusBar, 0, 2)
+# ========================================
+# ^^^^^ Progress, Current Status, and Activity Log ^^^^^
+# ========================================
 
+# ========================================
+# MARK: Styling and Final Layout
+# ========================================
 foreach ($InputControl in @($Script:TxtUser, $Script:TxtPass, $Script:TxtCustom, $Script:TxtFilter, $TxtUncheck, $Script:TxtLocation, $Script:TxtLogPath, $Script:TxtLog)) {
     $InputControl.BackColor = $Script:GuiTheme.Well
     $InputControl.ForeColor = $Script:GuiTheme.Text
@@ -2925,6 +3034,10 @@ $Script:Form.Controls.Add($Layout)
 $Script:Form.ResumeLayout($true)
 $Layout.ResumeLayout($true)
 $Workspace.ResumeLayout($true)
+# ========================================
+# ^^^^^ Styling and Final Layout ^^^^^
+# ========================================
+
 # ==================================================
 # ^^^^^ Build GUI ^^^^^
 # ==================================================
@@ -2957,7 +3070,10 @@ Selected-session downloads use all checked session models, even outside the curr
 Bulk conference downloads require checked accessible conferences, ignore the session text
 filter, and display a confirmation before starting the shared download-job function.
 #>
-# ---------- In-window Sign In ----------
+
+# ========================================
+# MARK: In-Window Sign In
+# ========================================
 function Set-SignInButtonAppearance {
     param([bool]$SignedIn)
 
@@ -3009,8 +3125,13 @@ $Script:BtnSignIn.Add_Click({
             Set-UiBusy -Busy $false
         }
     })
+# ========================================
+# ^^^^^ In-Window Sign In ^^^^^
+# ========================================
 
-# ---------- Credential edits invalidate authentication ----------
+# ========================================
+# MARK: Credential Edits
+# ========================================
 # Reset the credential/button and request caches without discarding the loaded session inventory.
 $CredentialChanged = {
     $Script:Credential = $null
@@ -3022,13 +3143,23 @@ $CredentialChanged = {
 }
 $Script:TxtUser.Add_TextChanged($CredentialChanged)
 $Script:TxtPass.Add_TextChanged($CredentialChanged)
+# ========================================
+# ^^^^^ Credential Edits ^^^^^
+# ========================================
 
-# ---------- Query selected conferences / discover IDs ----------
+# ========================================
+# MARK: Query Selected Conferences and Discover IDs
+# ========================================
 # Keep explicit schedule queries separate from candidate discovery to avoid automatic bulk requests.
 $Script:BtnQuery.Add_Click({ Invoke-ConferenceDiscovery -SelectedOnly })
 $Script:BtnDiscover.Add_Click({ Invoke-ConferenceDiscovery -DiscoverOnly })
+# ========================================
+# ^^^^^ Query Selected Conferences and Discover IDs ^^^^^
+# ========================================
 
-# ---------- Append or reuse a manual ID, select it, and query it ----------
+# ========================================
+# MARK: Query a Manual Conference
+# ========================================
 # Refresh only this ID; keep the existing catalog order and other conferences' loaded sessions.
 $Script:BtnAddConf.Add_Click({
         if ($Script:IsBusy) { return }
@@ -3067,8 +3198,13 @@ $Script:BtnAddConf.Add_Click({
             Set-UiBusy -Busy $false
         }
     })
+# ========================================
+# ^^^^^ Query a Manual Conference ^^^^^
+# ========================================
 
-# ---------- Conference checks drive the session list ----------
+# ========================================
+# MARK: Conference Selection and Availability
+# ========================================
 # Checkbox changes update the loaded-session display; they do not query Sched by themselves.
 $Script:LvConf.Add_ItemChecked({
         if ($Script:SuppressEvents) { return }
@@ -3093,8 +3229,13 @@ $BtnConfNone.Add_Click({
     })
 
 $Script:ChkShowAll.Add_CheckedChanged({ Update-ConferenceListView })
+# ========================================
+# ^^^^^ Conference Selection and Availability ^^^^^
+# ========================================
 
-# ---------- Show past years visibility ----------
+# ========================================
+# MARK: Past Conference Visibility
+# ========================================
 # Toggle display only; retain past results and preserve manually queried entries and their selections.
 $Script:ChkPast.Add_CheckedChanged({
         if ($Script:ChkPast.Checked) {
@@ -3124,8 +3265,13 @@ $Script:ChkPast.Add_CheckedChanged({
             Set-Status -Text 'Past years hidden. Their results are kept.'
         }
     })
+# ========================================
+# ^^^^^ Past Conference Visibility ^^^^^
+# ========================================
 
-# ---------- Session list helpers ----------
+# ========================================
+# MARK: Session Filtering and Selection
+# ========================================
 # Text changes only filter display; Select All Shown checks visible rows and Clear Selection clears all.
 $Script:TxtFilter.Add_TextChanged({ Update-SessionListView })
 
@@ -3188,8 +3334,13 @@ $BtnSessNone.Add_Click({
         $Script:SuppressEvents = $false
         Update-SessionListView
     })
+# ========================================
+# ^^^^^ Session Filtering and Selection ^^^^^
+# ========================================
 
-# ---------- Show / hide activity log ----------
+# ========================================
+# MARK: Activity Log Visibility
+# ========================================
 $LnkActivity.Add_LinkClicked({
         if (-not $LowerSplit.Panel2Collapsed) {
             $Script:ActivityHeight = $LowerSplit.Panel2.Height
@@ -3238,8 +3389,13 @@ $LnkActivity.Add_LinkClicked({
         $LnkActivity.Text = 'Hide Activity log'
         if ($Script:TxtLog.TextLength -eq 0) { Write-Log -Message ('Activity logging started. Log file: ' + $Script:LogFile) }
     })
+# ========================================
+# ^^^^^ Activity Log Visibility ^^^^^
+# ========================================
 
-# ---------- Change activity log ----------
+# ========================================
+# MARK: Change Activity Log
+# ========================================
 $Script:BtnChangeLog.Add_Click({
         if ($Script:IsBusy) { return }
         $Dialog = New-Object -TypeName System.Windows.Forms.SaveFileDialog
@@ -3261,8 +3417,13 @@ $Script:BtnChangeLog.Add_Click({
         }
         finally { $Dialog.Dispose() }
     })
+# ========================================
+# ^^^^^ Change Activity Log ^^^^^
+# ========================================
 
-# ---------- Browse / Open folder ----------
+# ========================================
+# MARK: Browse and Open Download Folder
+# ========================================
 # Browse selects a base content destination; Open Folder requires an already existing directory.
 $Script:TxtLocation.Add_TextChanged({ $Script:DownloadFolderChosen = $false })
 $Script:BtnBrowse.Add_Click({
@@ -3283,8 +3444,13 @@ $BtnOpenFolder.Add_Click({
         if (Test-Path -Path $FolderPath) { Start-Process -FilePath 'explorer.exe' -ArgumentList ('"' + $FolderPath + '"') }
         else { [void][System.Windows.Forms.MessageBox]::Show('The download folder does not exist yet.', 'MMS Session Downloader', 'OK', 'Information') }
     })
+# ========================================
+# ^^^^^ Browse and Open Download Folder ^^^^^
+# ========================================
 
-# ---------- Download SELECTED sessions ----------
+# ========================================
+# MARK: Download Selected Sessions
+# ========================================
 # Collect all checked session models, including selections outside the current display filter.
 $Script:BtnDlSelected.Add_Click({
         if ($Script:IsBusy) { return }
@@ -3297,8 +3463,13 @@ $Script:BtnDlSelected.Add_Click({
         }
         Start-SessionDownload -Targets $Targets
     })
+# ========================================
+# ^^^^^ Download Selected Sessions ^^^^^
+# ========================================
 
-# ---------- Download ALL sessions of checked conferences ----------
+# ========================================
+# MARK: Download All Sessions of Checked Conferences
+# ========================================
 # Collect loaded sessions from eligible checked conferences and require bulk-download confirmation.
 $Script:BtnDlAll.Add_Click({
         if ($Script:IsBusy) { return }
@@ -3321,15 +3492,25 @@ $Script:BtnDlAll.Add_Click({
         $Answer = [System.Windows.Forms.MessageBox]::Show(('Download ALL files for {0} session(s) across {1} conference(s)?' -f $Targets.Count, $Confs.Count), 'MMS Session Downloader', 'YesNo', 'Question')
         if ($Answer -eq 'Yes') { Start-SessionDownload -Targets $Targets }
     })
+# ========================================
+# ^^^^^ Download All Sessions of Checked Conferences ^^^^^
+# ========================================
 
-# ---------- Cancel ----------
+# ========================================
+# MARK: Cancel Active Operation
+# ========================================
 # Stop active work, including the cancellable request worker, while keeping the main window open.
 $Script:BtnCancel.Add_Click({
         $Script:CancelRequested = $true
         Write-Log -Message 'Cancel requested. Stopping after the current operation ...' -Level 'WARN'
     })
+# ========================================
+# ^^^^^ Cancel Active Operation ^^^^^
+# ========================================
 
-# ---------- Form events ----------
+# ========================================
+# MARK: Initial Form Display
+# ========================================
 # Native form closing tracks shutdown without invoking a stopped PowerShell pipeline.
 
 # On initial display, show the preloaded catalog without logging, authentication, or network queries.
@@ -3338,6 +3519,10 @@ $Script:Form.Add_Shown({
         $Script:Form.Activate()
         Set-Status -Text 'Public content'
     })
+# ========================================
+# ^^^^^ Initial Form Display ^^^^^
+# ========================================
+
 # ==================================================
 # ^^^^^ Event Handlers ^^^^^
 # ==================================================
