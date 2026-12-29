@@ -8,6 +8,18 @@
     selecting, filtering, and downloading Midwest Management Summit (MMS)
     session content from Sched.
 
+    ## What's New in 3.1.0-GUI (2026-12-29)
+
+    - Restyled the workspace with the Skill-GUI default Maroon dark style: neutral
+      charcoal surfaces, high-contrast off-white text, and dark red reserved for
+      primary actions, checked boxes, and the shaded hover on standard buttons.
+      Input and button borders meet the WCAG 2.2 3:1 non-text contrast minimum.
+      The title bar now follows the dark theme (charcoal caption on Windows 11).
+    - Fixed oversized rounded text-box frames in PowerShell 7 at high display scaling.
+      Single-line TextBox heights already follow the real DPI before the form auto-scales,
+      so their frames were scaled twice and overlapped labels and the Apply button.
+      Functionality, layout, and the green verified sign-in state are unchanged.
+
     ## What's New in 3.0.0-GUI (2026-12-26)
 
     - Redesigned the workspace with a burgundy sidebar, rounded controls and cards,
@@ -231,11 +243,11 @@
 .NOTES
 
     Script Name:           Get-MMSSessionContent_GUI.ps1
-    Version:               3.0.0-GUI
+    Version:               3.1.0-GUI
     Author:                Keith Nail
     Website:               https://www.my02dcents.com
     Created:               2026-10-23
-    Documentation Updated: 2026-12-27
+    Documentation Updated: 2026-12-29
 
     Based On:
         Get-MMSSessionContent.ps1 Version 1.7.4
@@ -300,6 +312,9 @@
 
     Date          Version       Author          Notes
     ----------    -----------   -------------   -----------------------------------
+    2026-12-29    3.1.0-GUI     Keith Nail      Applied the Skill-GUI default Maroon dark style
+                                                (charcoal surfaces, dark-red highlights).
+
     2026-12-26    3.0.0-GUI     Keith Nail      New workspace, session timing and exclusion,
                                                 resizable tables and panels, opt-in logging,
                                                 and GUI compatibility fixes. See What's New.
@@ -1882,19 +1897,25 @@ function Export-DownloadResults {
 # ==================================================
 # MARK: GUI Theme
 # ==================================================
+# Skill-GUI default Maroon palette: neutral charcoal surfaces, with dark red reserved for
+# primary actions, checked boxes, and the shaded hover on standard buttons.
 $Script:GuiTheme = @{
-    Canvas      = [System.Drawing.ColorTranslator]::FromHtml('#160E12')
-    Rail        = [System.Drawing.ColorTranslator]::FromHtml('#310F18')
-    Card        = [System.Drawing.ColorTranslator]::FromHtml('#28161C')
-    Well        = [System.Drawing.ColorTranslator]::FromHtml('#180F13')
-    Border      = [System.Drawing.ColorTranslator]::FromHtml('#60313C')
-    Text        = [System.Drawing.ColorTranslator]::FromHtml('#FFF4F6')
-    Muted       = [System.Drawing.ColorTranslator]::FromHtml('#D2B8C0')
-    Accent      = [System.Drawing.ColorTranslator]::FromHtml('#FF686C')
-    Button      = [System.Drawing.ColorTranslator]::FromHtml('#3B2029')
-    Hover       = [System.Drawing.ColorTranslator]::FromHtml('#502632')
-    Primary     = [System.Drawing.ColorTranslator]::FromHtml('#C32138')
-    PrimaryOver = [System.Drawing.ColorTranslator]::FromHtml('#B21D33')
+    Canvas      = [System.Drawing.ColorTranslator]::FromHtml('#1E1E1E')
+    Rail        = [System.Drawing.ColorTranslator]::FromHtml('#252526')
+    Card        = [System.Drawing.ColorTranslator]::FromHtml('#2B2B2B')
+    Well        = [System.Drawing.ColorTranslator]::FromHtml('#1A1A1A')
+    Border      = [System.Drawing.ColorTranslator]::FromHtml('#7A7A7A')
+    Divider     = [System.Drawing.ColorTranslator]::FromHtml('#4A4A4A')
+    Header      = [System.Drawing.ColorTranslator]::FromHtml('#2D2D30')
+    Text        = [System.Drawing.ColorTranslator]::FromHtml('#F2F2F2')
+    Muted       = [System.Drawing.ColorTranslator]::FromHtml('#BDBDBD')
+    Accent      = [System.Drawing.ColorTranslator]::FromHtml('#FF7A7A')
+    Button      = [System.Drawing.ColorTranslator]::FromHtml('#333333')
+    Hover       = [System.Drawing.ColorTranslator]::FromHtml('#6E1E1E')
+    Pressed     = [System.Drawing.ColorTranslator]::FromHtml('#4A2222')
+    Primary     = [System.Drawing.ColorTranslator]::FromHtml('#9B1C1C')
+    PrimaryOver = [System.Drawing.ColorTranslator]::FromHtml('#A32E2E')
+    PrimaryDown = [System.Drawing.ColorTranslator]::FromHtml('#851818')
     SignedIn    = [System.Drawing.ColorTranslator]::FromHtml('#50C878')
     SignedOver  = [System.Drawing.ColorTranslator]::FromHtml('#43B86C')
     SignedDown  = [System.Drawing.ColorTranslator]::FromHtml('#39A862')
@@ -1902,10 +1923,10 @@ $Script:GuiTheme = @{
 }
 $HighContrast = [System.Windows.Forms.SystemInformation]::HighContrast
 if ($HighContrast) {
-    foreach ($Key in @('Canvas', 'Rail', 'Card', 'Well', 'Button', 'Hover')) {
+    foreach ($Key in @('Canvas', 'Rail', 'Card', 'Well', 'Button', 'Hover', 'Pressed', 'Header')) {
         $Script:GuiTheme[$Key] = [System.Drawing.SystemColors]::Window
     }
-    foreach ($Key in @('Text', 'Muted', 'Border', 'Accent')) {
+    foreach ($Key in @('Text', 'Muted', 'Border', 'Divider', 'Accent')) {
         $Script:GuiTheme[$Key] = [System.Drawing.SystemColors]::WindowText
     }
     $Script:GuiTheme.Primary = [System.Drawing.SystemColors]::Highlight
@@ -2298,7 +2319,7 @@ function New-MmsGuiCard {
     $Card = [MmsWorkspaceV2.MmsWorkspaceCard]::new()
     $Card.Size = [System.Drawing.Size]::new($Width, $Height)
     $Card.BackColor = $Script:GuiTheme.Card
-    $Card.BorderColor = $Script:GuiTheme.Border
+    $Card.BorderColor = $Script:GuiTheme.Divider
     $Card.AccessibleName = $Title
     $Card.AccessibleRole = 'Grouping'
     $Card.Controls.Add((New-MmsGuiLabel -Text $Title -X 14 -Y 11 -Width 260 -Height 25 -Font $HeaderFont))
@@ -2327,6 +2348,37 @@ function Add-MmsGuiFrame {
     $Frame.Controls.Add($Control)
     $Parent.Controls.Add($Frame)
     $Parent.Controls.SetChildIndex($Frame, $Index)
+}
+
+function Set-MmsTitleBarTheme {
+    <#
+    .SYNOPSIS
+        Matches the Windows title bar to the dark workspace (immersive dark mode and, on
+        Windows 11, the charcoal caption color). Skipped under Windows High Contrast.
+    #>
+    param([Parameter(Mandatory)][System.Windows.Forms.Form]$Form)
+
+    if ($HighContrast) { return }
+    try {
+        if (-not ('MmsNative.Dwm' -as [type])) {
+            Add-Type -Namespace MmsNative -Name Dwm -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+public static extern int DwmSetWindowAttribute(System.IntPtr Hwnd, int Attribute, ref int Value, int Size);
+'@
+        }
+        $UseDark = 1
+        if ([MmsNative.Dwm]::DwmSetWindowAttribute($Form.Handle, 20, [ref]$UseDark, 4) -ne 0) {
+            $Null = [MmsNative.Dwm]::DwmSetWindowAttribute($Form.Handle, 19, [ref]$UseDark, 4)
+        }
+        # DWM expects COLORREF (0x00BBGGRR); attributes 35/36 are ignored before Windows 11.
+        $CaptionColor = $Script:GuiTheme.Rail.B * 65536 + $Script:GuiTheme.Rail.G * 256 + $Script:GuiTheme.Rail.R
+        $CaptionText = $Script:GuiTheme.Text.B * 65536 + $Script:GuiTheme.Text.G * 256 + $Script:GuiTheme.Text.R
+        $Null = [MmsNative.Dwm]::DwmSetWindowAttribute($Form.Handle, 35, [ref]$CaptionColor, 4)
+        $Null = [MmsNative.Dwm]::DwmSetWindowAttribute($Form.Handle, 36, [ref]$CaptionText, 4)
+    }
+    catch {
+        Write-Verbose -Message "Title bar theming was not applied: $($_.Exception.Message)"
+    }
 }
 # ==================================================
 # ^^^^^ GUI Theme ^^^^^
@@ -2480,7 +2532,7 @@ function Get-CheckedConferences {
 ### Purpose
 Construct the main Windows Forms interface and retain references used by state functions/handlers.
 ### Layout
-The window opens at up to 1280 x 848 with a 980 x 700 minimum. A burgundy sidebar contains
+The window opens at up to 1280 x 848 with a 980 x 700 minimum. A charcoal sidebar contains
 Sched sign-in and conference discovery. In the workspace, the conference and session cards
 grow with the window, above the download controls, activity log, and status strip.
 ### Initial State
@@ -2605,7 +2657,7 @@ foreach ($Y in @(80, 301)) {
     $Divider = New-Object -TypeName System.Windows.Forms.Panel
     $Divider.Location = [System.Drawing.Point]::new(18, $Y)
     $Divider.Size = [System.Drawing.Size]::new(184, 1)
-    $Divider.BackColor = $Script:GuiTheme.Border
+    $Divider.BackColor = $Script:GuiTheme.Divider
     $GrpCreds.Controls.Add($Divider)
 }
 
@@ -2981,12 +3033,18 @@ $Workspace.Controls.Add($StatusBar, 0, 2)
 # ========================================
 # MARK: Styling and Final Layout
 # ========================================
+# Single-line TextBox heights already follow the real DPI before the form auto-scales, so convert
+# them back to 96-DPI design units; otherwise their frames are scaled twice and overlap labels.
+$DesignDpiFactor = $Script:Form.CurrentAutoScaleDimensions.Height / $Script:Form.AutoScaleDimensions.Height
 foreach ($InputControl in @($Script:TxtUser, $Script:TxtPass, $Script:TxtCustom, $Script:TxtFilter, $TxtUncheck, $Script:TxtLocation, $Script:TxtLogPath, $Script:TxtLog)) {
     $InputControl.BackColor = $Script:GuiTheme.Well
     $InputControl.ForeColor = $Script:GuiTheme.Text
     $InputControl.BorderStyle = 'FixedSingle'
     if (-not $HighContrast) {
         $InputBounds = $InputControl.Bounds
+        if (-not $InputControl.Multiline -and $DesignDpiFactor -gt 1) {
+            $InputBounds.Height = [int][Math]::Round($InputBounds.Height / $DesignDpiFactor)
+        }
         $InputControl.BorderStyle = 'None'
         Add-MmsGuiFrame -Control $InputControl -Padding ([System.Windows.Forms.Padding]::new(6, 4, 6, 4)) -Bounds $InputBounds
     }
@@ -2995,8 +3053,8 @@ foreach ($List in @($Script:LvConf, $Script:LvSess)) {
     $List.BackColor = $Script:GuiTheme.Well
     $List.ForeColor = $Script:GuiTheme.Text
     $List.BorderStyle = 'FixedSingle'
-    $List.HeaderBackColor = $Script:GuiTheme.Button
-    $List.HeaderBorderColor = $Script:GuiTheme.Border
+    $List.HeaderBackColor = $Script:GuiTheme.Header
+    $List.HeaderBorderColor = $Script:GuiTheme.Divider
     $List.OwnerDraw = -not $HighContrast
     if (-not $HighContrast) {
         $ListBounds = $List.Bounds
@@ -3018,7 +3076,7 @@ if (-not $HighContrast) {
         $Button.BackColor = if ($IsPrimary) { $Script:GuiTheme.Primary } else { $Script:GuiTheme.Button }
         $Button.FlatAppearance.BorderColor = if ($IsPrimary) { $Script:GuiTheme.Accent } else { $Script:GuiTheme.Border }
         $Button.FlatAppearance.MouseOverBackColor = if ($IsPrimary) { $Script:GuiTheme.PrimaryOver } else { $Script:GuiTheme.Hover }
-        $Button.FlatAppearance.MouseDownBackColor = $Script:GuiTheme.Well
+        $Button.FlatAppearance.MouseDownBackColor = if ($IsPrimary) { $Script:GuiTheme.PrimaryDown } else { $Script:GuiTheme.Pressed }
         if ($Button -is [MmsWorkspaceV2.MmsWorkspaceButton]) {
             $Button.DisabledBackColor = $Script:GuiTheme.Well
             $Button.DisabledTextColor = $Script:GuiTheme.Muted
@@ -3085,7 +3143,7 @@ function Set-SignInButtonAppearance {
     $Button.ForeColor = if ($SignedIn) { $Script:GuiTheme.SignedText } else { $Script:GuiTheme.Text }
     $Button.FlatAppearance.BorderColor = if ($SignedIn) { $Script:GuiTheme.SignedIn } else { $Script:GuiTheme.Accent }
     $Button.FlatAppearance.MouseOverBackColor = if ($SignedIn) { $Script:GuiTheme.SignedOver } else { $Script:GuiTheme.PrimaryOver }
-    $Button.FlatAppearance.MouseDownBackColor = if ($SignedIn) { $Script:GuiTheme.SignedDown } else { $Script:GuiTheme.Well }
+    $Button.FlatAppearance.MouseDownBackColor = if ($SignedIn) { $Script:GuiTheme.SignedDown } else { $Script:GuiTheme.PrimaryDown }
 }
 
 # Verify credentials for one conference; public fallback is not considered successful sign-in.
@@ -3515,6 +3573,7 @@ $Script:BtnCancel.Add_Click({
 
 # On initial display, show the preloaded catalog without logging, authentication, or network queries.
 $Script:Form.Add_Shown({
+        Set-MmsTitleBarTheme -Form $Script:Form
         Update-ConferenceListView
         $Script:Form.Activate()
         Set-Status -Text 'Public content'

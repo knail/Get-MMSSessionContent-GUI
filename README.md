@@ -1,4 +1,4 @@
-# Get-MMSSessionContent_GUI 3.0.0
+# Get-MMSSessionContent_GUI 3.1.0
 
 A Windows PowerShell graphical interface for discovering, filtering, and downloading Midwest Management Summit (MMS) session content from Sched.
 
@@ -10,11 +10,20 @@ Built on top of the excellent CopyMMSFiles project created by Andrew Johnson and
 
 ### Main Window
 
-![Main window with the burgundy Sched sidebar, conference and session lists, downloads, and a link to show the activity log](images/InitialLaunch.jpg)
+![Main window with the charcoal Sched sidebar, conference and session lists, downloads, and a link to show the activity log](images/InitialLaunch.jpg)
 
 ### Activity Log Expanded
 
 ![Main window with session dates and times and the optional activity log expanded](images/ActivityLog.jpg)
+
+## What's New in 3.1.0 (2026-12-29)
+
+- Restyled with the Skill-GUI default dark style: neutral charcoal surfaces, high-contrast text, and dark red reserved for primary actions, checked boxes, and the shaded hover on standard buttons.
+- Input and button borders meet the WCAG 2.2 3:1 non-text contrast minimum.
+- The title bar follows the dark theme (charcoal caption on Windows 11). Windows High Contrast is still respected.
+- Fixed oversized text-box frames in PowerShell 7 at high display scaling, which overlapped labels, the Uncheck **Apply** button, and the conference ID hint.
+- Refreshed the README screenshots.
+- No functional changes.
 
 ## What's New in 3.0.0 (2026-12-26)
 
